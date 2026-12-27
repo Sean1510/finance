@@ -1,0 +1,13 @@
+{
+  "name": "finance-dashboard",
+  "private": true,
+  "version": "1.0.0",
+  "description": "A Netlify finance dashboard backed by Neon",
+  "scripts": {
+    "dev": "npx --yes netlify-cli dev",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.2"
+  }
+}
