@@ -36,6 +36,22 @@ function validBalance(value) {
     Number.isFinite(Number(value));
 }
 
+function accountSaveError(error) {
+  if (error?.code === "42703") {
+    return "The FINANCE.ACCOUNT table is missing account-detail columns. Run db/migrations/001_add_account_details.sql in the Neon SQL Editor, then try again.";
+  }
+  if (error?.code === "42P01") {
+    return "The FINANCE.ACCOUNT table was not found. Check that DATABASE_URL points to the Neon database and branch containing the FINANCE schema.";
+  }
+  if (error?.code === "42501") {
+    return "The database role in DATABASE_URL needs permission to insert rows into FINANCE.ACCOUNT.";
+  }
+  const sqlState = typeof error?.code === "string" && /^\d{5}$/.test(error.code)
+    ? ` (SQLSTATE ${error.code})`
+    : "";
+  return `The account could not be saved${sqlState}. Check that DATABASE_URL points to the expected Neon database and that FINANCE.ACCOUNT matches the account-details migration.`;
+}
+
 function getDatabase() {
   if (!process.env.DATABASE_URL) {
     throw new Error("DATABASE_URL is not configured");
@@ -173,7 +189,7 @@ async function createAccount(sql, body) {
     return respond(201, { accounts });
   } catch (error) {
     console.error("Could not create account", error);
-    return respond(500, { error: "The account could not be saved. Please check the database connection and try again." });
+    return respond(500, { error: accountSaveError(error) });
   }
 }
 

@@ -95,7 +95,7 @@ function bankLogo(bankName) {
   const name = String(bankName || "").trim();
   const normalized = name.toLowerCase();
   const brands = [
-    { match: /\bcibc\b|canadian imperial/, mark: "CIBC", className: "bank-logo-cibc" },
+    { match: /\bcibc\b|canadian imperial/, mark: "CIBC", className: "bank-logo-cibc", logo: "/images/cibc-logo.png" },
     { match: /\brbc\b|royal bank/, mark: "RBC", className: "bank-logo-rbc" },
     { match: /\btd\b|toronto-dominion/, mark: "TD", className: "bank-logo-td" },
     { match: /\bbmo\b|bank of montreal/, mark: "BMO", className: "bank-logo-bmo" },
@@ -107,6 +107,9 @@ function bankLogo(bankName) {
     { match: /desjardins/, mark: "D", className: "bank-logo-desjardins" },
   ];
   const brand = brands.find((entry) => entry.match.test(normalized));
+  if (brand?.logo) {
+    return `<img class="bank-logo-image ${brand.className}" src="${brand.logo}" alt="${escapeHtml(name)} logo">`;
+  }
   const mark = brand ? brand.mark : name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase() || "B";
   const className = brand ? brand.className : "bank-logo-generic";
   return `<span class="bank-logo ${className}" role="img" aria-label="${escapeHtml(name || "Bank")} logo">${escapeHtml(mark)}</span>`;

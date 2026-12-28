@@ -10,6 +10,7 @@ let transactionQueries;
 let transactionResponse;
 let sqlResponse = [];
 let sqlQueries = [];
+let sqlError;
 
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
@@ -20,7 +21,9 @@ Module._load = function (request, parent, isMain) {
           const query = {
             text: strings.join(" $parameter "),
             values,
-            then: (resolve, reject) => Promise.resolve(sqlResponse).then(resolve, reject),
+            then: (resolve, reject) => (sqlError
+              ? Promise.reject(sqlError)
+              : Promise.resolve(sqlResponse)).then(resolve, reject),
           };
           sqlQueries.push(query);
           return query;
@@ -240,4 +243,22 @@ test("account creation validates required details before inserting", async () =>
   assert.equal(response.statusCode, 400);
   assert.match(JSON.parse(response.body).error, /accountHolder is required/);
   assert.equal(sqlQueries.length, 0);
+});
+
+test("missing account detail columns report the required Neon migration", async () => {
+  sqlError = Object.assign(new Error('column "ACCOUNT HOLDER" does not exist'), { code: "42703" });
+  const response = await handler(event({
+    action: "createAccount",
+    accountHolder: "Alex Example",
+    bankName: "CIBC",
+    institutionNumber: "010",
+    accountNumber: "12345678",
+    type: "Chequing",
+    jointAccount: false,
+    initialBalance: "100.00",
+  }));
+  sqlError = undefined;
+
+  assert.equal(response.statusCode, 500);
+  assert.match(JSON.parse(response.body).error, /001_add_account_details\.sql/);
 });
