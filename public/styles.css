@@ -183,7 +183,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .withdrawal-type-option strong { color: #49584e; font-size: 10px; }
 .withdrawal-type-option small { color: #929d95; font-size: 9px; line-height: 1.4; }
 .withdrawal-plan-field[hidden] { display: none; }
-.withdrawal-plan-field { grid-column: 1/-1; }
+.withdrawal-plan-field, .full-field { grid-column: 1/-1; }
+.form-field[hidden] { display: none; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px 12px; }
 .form-field { display: grid; gap: 6px; min-width: 0; }
 .joint-holder-field[hidden] { display: none; }

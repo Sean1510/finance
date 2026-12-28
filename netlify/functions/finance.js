@@ -3,6 +3,11 @@ const { getAuthConfig, isAuthenticated } = require("./auth-utils");
 
 const LOCK_NAMESPACE = 73104;
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
+const CIBC_DEPOSIT_INSTRUCTION = "Deposit both Principal and Interest into my CIBC account";
+const DEPOSIT_INSTRUCTIONS = [
+  "Renew both Principal and Interest",
+  CIBC_DEPOSIT_INSTRUCTION,
+];
 
 function respond(statusCode, body) {
   return {
@@ -235,6 +240,140 @@ async function createAccount(sql, body) {
   } catch (error) {
     console.error("Could not create account", error);
     return respond(500, { error: accountSaveError(error) });
+  }
+}
+
+async function createDeposit(sql, body) {
+  const certificate = body.gic;
+  const certificateType = body.gicType;
+  const paymentFrequency = body.paymentFrequency;
+  const interestRate = body.interestRate;
+  const maturityDate = body.maturityDate;
+  const principal = body.principalValue;
+  const projected = body.projectedMaturityValue;
+  const redeemable = body.redeemable;
+  const accountId = Number(body.accountId);
+  const maturityInstructions = body.currentMaturityInstructions;
+  const issueDate = body.issueDate;
+  const destinationInput = body.depositedToBankAccount;
+
+  if (typeof certificate !== "string" || !certificate.trim() || certificate.trim().length > 100) {
+    return respond(400, { error: "Enter a certificate number (up to 100 characters)." });
+  }
+  if (typeof certificateType !== "string" || !certificateType.trim() || certificateType.trim().length > 150) {
+    return respond(400, { error: "Enter a deposit type (up to 150 characters)." });
+  }
+  if (typeof paymentFrequency !== "string" || !paymentFrequency.trim() || paymentFrequency.trim().length > 50) {
+    return respond(400, { error: "Enter a payment frequency (up to 50 characters)." });
+  }
+  if (!validAmount(interestRate, { allowZero: true }) || Number(interestRate) > 100) {
+    return respond(400, { error: "Enter an interest rate from 0 to 100, with up to two decimal places." });
+  }
+  if (!validDate(maturityDate) || !validDate(issueDate)) {
+    return respond(400, { error: "Enter valid issue and maturity dates." });
+  }
+  if (maturityDate <= issueDate) {
+    return respond(400, { error: "The maturity date must be after the issue date." });
+  }
+  if (!validAmount(principal) || !validAmount(projected, { allowZero: true })) {
+    return respond(400, { error: "Enter a positive principal and a non-negative projected maturity value, each with up to two decimal places." });
+  }
+  if (typeof redeemable !== "boolean") {
+    return respond(400, { error: "Choose whether this deposit is redeemable." });
+  }
+  if (!Number.isSafeInteger(accountId) || accountId < 1) {
+    return respond(400, { error: "Choose an account from ACCOUNT." });
+  }
+  if (!DEPOSIT_INSTRUCTIONS.includes(maturityInstructions)) {
+    return respond(400, { error: "Choose a valid current maturity instruction." });
+  }
+
+  const needsDestination = maturityInstructions === CIBC_DEPOSIT_INSTRUCTION;
+  const destinationAccountId = destinationInput === undefined ||
+    destinationInput === null || destinationInput === ""
+    ? null
+    : Number(destinationInput);
+  if (needsDestination &&
+      (!Number.isSafeInteger(destinationAccountId) || destinationAccountId < 1)) {
+    return respond(400, { error: "Choose a same-holder chequing or savings account for the maturity proceeds." });
+  }
+  if (!needsDestination && destinationAccountId !== null) {
+    return respond(400, { error: "A deposited-to account can only be set for the CIBC deposit instruction." });
+  }
+
+  try {
+    const result = await sql`
+      WITH deposit_account AS MATERIALIZED (
+        SELECT id, "ACCOUNT HOLDER", "BANK NAME"
+        FROM "FINANCE"."ACCOUNT"
+        WHERE id = ${accountId}
+      ),
+      destination_account AS MATERIALIZED (
+        SELECT destination.id
+        FROM deposit_account
+        JOIN "FINANCE"."ACCOUNT" AS destination
+          ON destination.id = ${destinationAccountId}::integer
+        WHERE LOWER(BTRIM(destination."ACCOUNT HOLDER")) =
+                LOWER(BTRIM(deposit_account."ACCOUNT HOLDER"))
+          AND LOWER(BTRIM(destination."BANK NAME")) =
+                LOWER(BTRIM(deposit_account."BANK NAME"))
+          AND (
+            LOWER(BTRIM(destination."TYPE")) LIKE '%chequing%'
+            OR LOWER(BTRIM(destination."TYPE")) LIKE '%checking%'
+            OR LOWER(BTRIM(destination."TYPE")) LIKE '%saving%'
+          )
+      ),
+      created AS (
+        INSERT INTO "FINANCE"."DEPOSIT" (
+          "GIC",
+          "GIC TYPE",
+          "PAYMENT FREQUENCY",
+          "INTEREST RATE",
+          "MATURITY DATE",
+          "PRINCIPAL VALUE",
+          "PROJECTED MATURITY VALUE",
+          "REDEEMABLE",
+          "ACCOUNT ID",
+          "CURRENT MATURITY INSTRUCTIONS",
+          "DEPOSITED TO BANK ACCOUNT",
+          "ISSUE DATE"
+        )
+        SELECT
+          ${certificate.trim()},
+          ${certificateType.trim()},
+          ${paymentFrequency.trim()},
+          ${interestRate}::numeric,
+          ${maturityDate}::date,
+          ${principal}::numeric,
+          ${projected}::numeric,
+          ${redeemable}::boolean,
+          deposit_account.id,
+          ${maturityInstructions},
+          CASE WHEN ${needsDestination}::boolean THEN destination_account.id ELSE NULL END,
+          ${issueDate}::date
+        FROM deposit_account
+        LEFT JOIN destination_account ON true
+        WHERE NOT ${needsDestination}::boolean OR destination_account.id IS NOT NULL
+        RETURNING id
+      )
+      SELECT id FROM created
+    `;
+
+    if (!result[0]) {
+      return respond(409, {
+        error: "The selected account or deposited-to account could not be matched. Choose a valid ACCOUNT row and, when needed, a same-holder chequing or savings account at the same bank.",
+      });
+    }
+
+    return respond(201, { depositId: result[0].id });
+  } catch (error) {
+    console.error("Could not create deposit", error);
+    const sqlState = typeof error?.code === "string" && /^\d{5}$/.test(error.code)
+      ? ` (SQLSTATE ${error.code})`
+      : "";
+    return respond(500, {
+      error: `The deposit could not be saved${sqlState}. Check the FINANCE.DEPOSIT columns and database permissions.`,
+    });
   }
 }
 
@@ -588,6 +727,9 @@ exports.handler = async (event) => {
     }
     if (body.action === "createAccount") {
       return await createAccount(sql, body);
+    }
+    if (body.action === "createDeposit") {
+      return await createDeposit(sql, body);
     }
     if (body.action === "withdrawDeposit") {
       return await withdrawDeposit(sql, body);

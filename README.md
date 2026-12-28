@@ -27,6 +27,12 @@ Choose an open deposit and enter its new rate, maturity date, principal, and pro
 
 Deposits with an existing withdrawal are treated as already renewed and cannot be renewed again.
 
+## Adding a deposit
+
+Use **Add deposit** on the Deposits view to enter the certificate details, issue/maturity dates, values, redeemability, and maturity instructions. The account selector displays account numbers and holder/bank details for selection, but saves the selected `ACCOUNT.id` to `DEPOSIT."ACCOUNT ID"`. Payment frequency defaults to `At Maturity`; choose **Other…** to enter a custom frequency.
+
+Selecting **Deposit both Principal and Interest into my CIBC account** reveals the payout-account selector. It only lists chequing or savings accounts for the same holder at the same bank, and saves the selected `ACCOUNT.id` to `DEPOSIT."DEPOSITED TO BANK ACCOUNT"`. The server verifies both account references before inserting the deposit.
+
 ## Withdrawals
 
 Before using deposit withdrawals, run [`db/migrations/002_withdrawal_details.sql`](db/migrations/002_withdrawal_details.sql) in the Neon SQL Editor. It renames `WITHDRAWL.AMOUNT` to `TOTAL WITHDRAWN`, adds the partial-redeem indicator, principal-withdrawn amount, and withdrawal plan, and marks existing withdrawal records as automatic renewals.

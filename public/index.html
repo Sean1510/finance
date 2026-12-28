@@ -105,7 +105,10 @@
           <section class="content-section deposits-section category-page" id="deposits" aria-labelledby="deposits-title" data-category-page="deposits" hidden>
             <div class="section-heading">
               <div><p class="eyebrow">GROWING YOUR MONEY</p><h2 id="deposits-title">Deposits</h2></div>
-              <span class="section-meta" id="deposit-meta"></span>
+              <div class="section-actions">
+                <span class="section-meta" id="deposit-meta"></span>
+                <button class="button-primary add-account-button" id="add-deposit-button" type="button">+ Add deposit</button>
+              </div>
             </div>
             <div class="table-frame">
               <table class="filterable-table deposits-table">
@@ -188,6 +191,92 @@
         <div class="dialog-actions">
           <button type="button" class="button-secondary" id="cancel-renewal">Cancel</button>
           <button type="submit" class="button-primary" id="submit-renewal">Confirm renewal <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="deposit-dialog" class="renew-dialog" aria-labelledby="deposit-title">
+      <form id="deposit-form">
+        <div class="dialog-heading">
+          <div class="dialog-icon" aria-hidden="true">＋</div>
+          <button class="dialog-close" type="button" id="close-deposit-dialog" aria-label="Close deposit form">×</button>
+          <p class="eyebrow">NEW DEPOSIT</p>
+          <h2 id="deposit-title">Add a deposit</h2>
+          <p class="dialog-copy">Enter the certificate details and choose the account that owns this deposit.</p>
+        </div>
+        <div id="deposit-form-error" class="notice error-notice" role="alert" hidden></div>
+        <div class="form-grid">
+          <label class="form-field full-field">
+            <span>Account number and holder</span>
+            <select name="accountId" id="deposit-account-id" required></select>
+          </label>
+          <label class="form-field">
+            <span>Certificate number (GIC)</span>
+            <input name="gic" type="text" maxlength="100" required>
+          </label>
+          <label class="form-field">
+            <span>Deposit type</span>
+            <input name="gicType" type="text" maxlength="150" placeholder="e.g. RRSP GIC" required>
+          </label>
+          <label class="form-field">
+            <span>Payment frequency</span>
+            <select name="paymentFrequency" id="deposit-payment-frequency" required>
+              <option value="At Maturity" selected>At Maturity</option>
+              <option value="Monthly">Monthly</option>
+              <option value="Quarterly">Quarterly</option>
+              <option value="Semi-annually">Semi-annually</option>
+              <option value="Annually">Annually</option>
+              <option value="Other">Other…</option>
+            </select>
+          </label>
+          <label class="form-field" id="deposit-frequency-other-field" hidden>
+            <span>Other payment frequency</span>
+            <input name="paymentFrequencyOther" id="deposit-payment-frequency-other" type="text" maxlength="50" placeholder="Enter frequency">
+          </label>
+          <label class="form-field">
+            <span>Interest rate</span>
+            <div class="input-suffix"><input name="interestRate" type="number" min="0" max="100" step="0.01" required><span>%</span></div>
+          </label>
+          <label class="form-field">
+            <span>Issue date</span>
+            <input name="issueDate" type="date" required>
+          </label>
+          <label class="form-field">
+            <span>Maturity date</span>
+            <input name="maturityDate" type="date" required>
+          </label>
+          <label class="form-field">
+            <span>Principal value</span>
+            <div class="input-prefix"><span>$</span><input name="principalValue" type="number" min="0.01" step="0.01" required></div>
+          </label>
+          <label class="form-field">
+            <span>Projected maturity value</span>
+            <div class="input-prefix"><span>$</span><input name="projectedMaturityValue" type="number" min="0" step="0.01" required></div>
+          </label>
+          <label class="form-field">
+            <span>Redeemable</span>
+            <select name="redeemable" required>
+              <option value="">Choose…</option>
+              <option value="true">Yes</option>
+              <option value="false">No</option>
+            </select>
+          </label>
+          <label class="form-field full-field">
+            <span>Current maturity instruction</span>
+            <select name="currentMaturityInstructions" id="deposit-maturity-instruction" required>
+              <option value="">Choose an instruction…</option>
+              <option value="Renew both Principal and Interest">Renew both Principal and Interest</option>
+              <option value="Deposit both Principal and Interest into my CIBC account">Deposit both Principal and Interest into my CIBC account</option>
+            </select>
+          </label>
+          <label class="form-field full-field" id="deposit-destination-field" hidden>
+            <span>Deposit maturity proceeds to</span>
+            <select name="depositedToBankAccount" id="deposit-destination-account"></select>
+            <small id="deposit-destination-note"></small>
+          </label>
+        </div>
+        <div class="dialog-actions account-dialog-actions">
+          <button type="button" class="button-secondary" id="cancel-deposit">Cancel</button>
+          <button type="submit" class="button-primary" id="submit-deposit">Save deposit <span aria-hidden="true">→</span></button>
         </div>
       </form>
     </dialog>

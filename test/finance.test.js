@@ -66,6 +66,111 @@ function renewalInput(overrides = {}) {
   };
 }
 
+function depositInput(overrides = {}) {
+  return {
+    action: "createDeposit",
+    gic: "620504491",
+    gicType: "CIBC Bonus Rate RRSP GIC",
+    paymentFrequency: "At Maturity",
+    interestRate: "4.15",
+    issueDate: "2026-02-21",
+    maturityDate: "2027-02-21",
+    principalValue: "2489.91",
+    projectedMaturityValue: "2593.52",
+    redeemable: false,
+    accountId: "3",
+    currentMaturityInstructions: "Renew both Principal and Interest",
+    depositedToBankAccount: null,
+    ...overrides,
+  };
+}
+
+test("deposit creation saves selected ACCOUNT ids and deposit fields", async () => {
+  sqlResponse = [{ id: 64 }];
+  sqlQueries = [];
+
+  const response = await handler(event(depositInput()));
+
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(JSON.parse(response.body), { depositId: 64 });
+  assert.equal(sqlQueries.length, 1);
+  assert.match(sqlQueries[0].text, /INSERT INTO "FINANCE"\."DEPOSIT"/);
+  assert.match(sqlQueries[0].text, /deposit_account\.id/);
+  assert.match(sqlQueries[0].text, /"ACCOUNT ID"/);
+  assert.match(sqlQueries[0].text, /"DEPOSITED TO BANK ACCOUNT"/);
+  assert.ok(sqlQueries[0].values.includes(3));
+  assert.ok(sqlQueries[0].values.includes("620504491"));
+  assert.ok(sqlQueries[0].values.includes("At Maturity"));
+  assert.ok(sqlQueries[0].values.includes(false));
+});
+
+test("deposit creation validates and records a same-holder payout account id", async () => {
+  sqlResponse = [{ id: 65 }];
+  sqlQueries = [];
+
+  const response = await handler(event(depositInput({
+    currentMaturityInstructions: "Deposit both Principal and Interest into my CIBC account",
+    depositedToBankAccount: "8",
+  })));
+
+  assert.equal(response.statusCode, 201);
+  assert.match(sqlQueries[0].text, /destination_account\.id/);
+  assert.match(sqlQueries[0].text, /destination\."ACCOUNT HOLDER"/);
+  assert.match(sqlQueries[0].text, /destination\."BANK NAME"/);
+  assert.match(sqlQueries[0].text, /destination\."TYPE"/);
+  assert.match(sqlQueries[0].text, /%chequing%/);
+  assert.match(sqlQueries[0].text, /%saving%/);
+  assert.ok(sqlQueries[0].values.includes(8));
+});
+
+test("deposit creation requires a maturity payout account only for the CIBC instruction", async () => {
+  sqlQueries = [];
+
+  const response = await handler(event(depositInput({
+    currentMaturityInstructions: "Deposit both Principal and Interest into my CIBC account",
+  })));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /same-holder chequing or savings account/);
+  assert.equal(sqlQueries.length, 0);
+});
+
+test("deposit creation rejects payout accounts for the renewal instruction", async () => {
+  sqlQueries = [];
+
+  const response = await handler(event(depositInput({
+    depositedToBankAccount: "8",
+  })));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /only be set for the CIBC deposit instruction/);
+  assert.equal(sqlQueries.length, 0);
+});
+
+test("deposit creation rejects a maturity date before the issue date", async () => {
+  sqlQueries = [];
+
+  const response = await handler(event(depositInput({
+    maturityDate: "2026-02-20",
+  })));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /maturity date must be after/);
+  assert.equal(sqlQueries.length, 0);
+});
+
+test("deposit creation rejects unsupported maturity instructions before insert", async () => {
+  sqlQueries = [];
+
+  const response = await handler(event(depositInput({
+    currentMaturityInstructions: "Unexpected instruction",
+  })));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /current maturity instruction/);
+  assert.equal(sqlQueries.length, 0);
+});
+
 test("renewal atomically inserts the new deposit and linked withdrawal", async () => {
   transactionResponse = [[], [{ newDepositId: 35, withdrawalId: 2 }]];
   transactionQueries = null;
@@ -252,6 +357,7 @@ test("finance data endpoints reject requests without a signed session", async ()
 
 test("finance overview reads accounts, deposits, withdrawals, and transactions", async () => {
   sqlQueries = [];
+  sqlResponse = [];
   const response = await handler(event(undefined, "GET"));
 
   assert.equal(response.statusCode, 200);

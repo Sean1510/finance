@@ -24,6 +24,17 @@ const elements = {
   dialog: document.querySelector("#renew-dialog"),
   form: document.querySelector("#renew-form"),
   formError: document.querySelector("#form-error"),
+  depositDialog: document.querySelector("#deposit-dialog"),
+  depositForm: document.querySelector("#deposit-form"),
+  depositFormError: document.querySelector("#deposit-form-error"),
+  depositAccountSelect: document.querySelector("#deposit-account-id"),
+  depositFrequencySelect: document.querySelector("#deposit-payment-frequency"),
+  depositFrequencyOtherField: document.querySelector("#deposit-frequency-other-field"),
+  depositFrequencyOtherInput: document.querySelector("#deposit-payment-frequency-other"),
+  depositMaturityInstruction: document.querySelector("#deposit-maturity-instruction"),
+  depositDestinationField: document.querySelector("#deposit-destination-field"),
+  depositDestinationSelect: document.querySelector("#deposit-destination-account"),
+  depositDestinationNote: document.querySelector("#deposit-destination-note"),
   withdrawDialog: document.querySelector("#withdraw-dialog"),
   withdrawForm: document.querySelector("#withdraw-form"),
   withdrawFormError: document.querySelector("#withdraw-form-error"),
@@ -712,6 +723,141 @@ async function submitWithdrawal(event) {
   }
 }
 
+function depositAccountOptionLabel(account) {
+  const parts = [
+    account["BANK NAME"],
+    account["ACCOUNT HOLDER"],
+    account.TYPE,
+    account["ACCOUNT NUMBER"] ? `#${account["ACCOUNT NUMBER"]}` : "",
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+function eligibleMaturityAccounts(sourceAccount) {
+  if (!sourceAccount) return [];
+  const normalize = (value) => String(value || "").trim().toLowerCase();
+  if (!normalize(sourceAccount["ACCOUNT HOLDER"]) || !normalize(sourceAccount["BANK NAME"])) {
+    return [];
+  }
+  return state.accounts.filter((account) =>
+    /\bchequing\b|\bchecking\b|\bsavings?\b/i.test(String(account.TYPE || "")) &&
+    normalize(account["ACCOUNT HOLDER"]) === normalize(sourceAccount["ACCOUNT HOLDER"]) &&
+    normalize(account["BANK NAME"]) === normalize(sourceAccount["BANK NAME"]),
+  );
+}
+
+function updateDepositDestinationChoices() {
+  const sourceAccount = state.accounts.find((account) =>
+    String(account.id) === elements.depositAccountSelect.value);
+  const destinations = eligibleMaturityAccounts(sourceAccount);
+  elements.depositDestinationSelect.replaceChildren(
+    new Option(destinations.length ? "Choose an account…" : "No matching chequing or savings account", ""),
+  );
+  destinations.forEach((account) => {
+    elements.depositDestinationSelect.add(
+      new Option(depositAccountOptionLabel(account), String(account.id)),
+    );
+  });
+  elements.depositDestinationNote.textContent = sourceAccount
+    ? destinations.length
+      ? "Only this holder's chequing or savings accounts at the selected bank are listed."
+      : "No eligible account was found for this holder and bank."
+    : "Choose the deposit account first.";
+}
+
+function updateDepositMaturityFields() {
+  const needsDestination = elements.depositMaturityInstruction.value ===
+    "Deposit both Principal and Interest into my CIBC account";
+  elements.depositDestinationField.hidden = !needsDestination;
+  elements.depositDestinationSelect.required = needsDestination;
+  if (needsDestination) {
+    updateDepositDestinationChoices();
+  } else {
+    elements.depositDestinationSelect.value = "";
+  }
+}
+
+function updateDepositFrequencyField() {
+  const isOther = elements.depositFrequencySelect.value === "Other";
+  elements.depositFrequencyOtherField.hidden = !isOther;
+  elements.depositFrequencyOtherInput.required = isOther;
+}
+
+function localDateInput() {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+}
+
+function openDepositForm() {
+  elements.depositForm.reset();
+  elements.depositFormError.hidden = true;
+  elements.depositAccountSelect.replaceChildren(new Option("Choose an account…", ""));
+  state.accounts.forEach((account) => {
+    elements.depositAccountSelect.add(
+      new Option(depositAccountOptionLabel(account), String(account.id)),
+    );
+  });
+  elements.depositForm.elements.namedItem("issueDate").value = localDateInput();
+  updateDepositFrequencyField();
+  updateDepositDestinationChoices();
+  updateDepositMaturityFields();
+  if (!state.accounts.length) {
+    elements.depositFormError.textContent = "Add a bank account before adding a deposit.";
+    elements.depositFormError.hidden = false;
+  }
+  elements.depositDialog.showModal();
+  elements.depositAccountSelect.focus();
+}
+
+async function submitDeposit(event) {
+  event.preventDefault();
+  elements.depositFormError.hidden = true;
+  const form = new FormData(elements.depositForm);
+  const submitButton = document.querySelector("#submit-deposit");
+  const maturityInstructions = form.get("currentMaturityInstructions");
+  const paymentFrequency = form.get("paymentFrequency") === "Other"
+    ? form.get("paymentFrequencyOther")
+    : form.get("paymentFrequency");
+  submitButton.disabled = true;
+  submitButton.textContent = "Saving deposit…";
+
+  try {
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "createDeposit",
+        gic: form.get("gic"),
+        gicType: form.get("gicType"),
+        paymentFrequency,
+        interestRate: form.get("interestRate"),
+        issueDate: form.get("issueDate"),
+        maturityDate: form.get("maturityDate"),
+        principalValue: form.get("principalValue"),
+        projectedMaturityValue: form.get("projectedMaturityValue"),
+        redeemable: form.get("redeemable") === "true",
+        accountId: form.get("accountId"),
+        currentMaturityInstructions: maturityInstructions,
+        depositedToBankAccount: maturityInstructions ===
+          "Deposit both Principal and Interest into my CIBC account"
+          ? form.get("depositedToBankAccount")
+          : null,
+      }),
+    });
+    const result = await readApiResponse(response);
+    if (!response.ok) throw new Error(result.error || "The deposit could not be saved.");
+    elements.depositDialog.close();
+    showToast("Deposit added.");
+    await loadData();
+  } catch (error) {
+    elements.depositFormError.textContent = error.message;
+    elements.depositFormError.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+    submitButton.innerHTML = 'Save deposit <span aria-hidden="true">→</span>';
+  }
+}
+
 function openAccountForm() {
   elements.accountForm.reset();
   elements.accountFormError.hidden = true;
@@ -831,6 +977,17 @@ elements.dialog.addEventListener("click", (event) => {
 });
 document.querySelectorAll(".nav-link[data-category]").forEach((link) => {
   link.addEventListener("click", () => showCategory(link.dataset.category));
+});
+
+document.querySelector("#add-deposit-button").addEventListener("click", openDepositForm);
+elements.depositForm.addEventListener("submit", submitDeposit);
+elements.depositAccountSelect.addEventListener("change", updateDepositDestinationChoices);
+elements.depositMaturityInstruction.addEventListener("change", updateDepositMaturityFields);
+elements.depositFrequencySelect.addEventListener("change", updateDepositFrequencyField);
+document.querySelector("#close-deposit-dialog").addEventListener("click", () => elements.depositDialog.close());
+document.querySelector("#cancel-deposit").addEventListener("click", () => elements.depositDialog.close());
+elements.depositDialog.addEventListener("click", (event) => {
+  if (event.target === elements.depositDialog) elements.depositDialog.close();
 });
 
 loadData();
