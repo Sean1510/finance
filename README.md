@@ -24,3 +24,9 @@ Use `npm run dev` or deploy through Netlify so the finance and authentication fu
 Choose an open deposit and enter its new rate, maturity date, principal, and projected maturity value. The form also allows an optional replacement certificate number; leaving it blank keeps the existing `GIC` value. The new deposit copies the other fields from the original. Its issue date and the linked `WITHDRAWL` transaction date are the original deposit's maturity date, and the withdrawal amount is always taken from the new deposit's principal.
 
 Deposits with an existing withdrawal are treated as already renewed and cannot be renewed again.
+
+## Withdrawals
+
+Before using deposit withdrawals, run [`db/migrations/002_withdrawal_details.sql`](db/migrations/002_withdrawal_details.sql) in the Neon SQL Editor. It renames `WITHDRAWL.AMOUNT` to `TOTAL WITHDRAWN`, adds the partial-redeem indicator, principal-withdrawn amount, and withdrawal plan, and marks existing withdrawal records as automatic renewals.
+
+Each open deposit can be partially or fully withdrawn. Full withdrawals record the entire current principal and close that deposit. Partial withdrawals create a new deposit record for the remaining principal and reduce projected maturity value proportionally; prior deposit details are preserved. Non-redeemable deposits require a withdrawal plan (such as HBP or LLP). Automatic renewals are recorded as non-partial withdrawals with principal and total set to the renewed principal and the plan set to `Automatic renewal`.

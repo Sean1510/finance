@@ -81,6 +81,10 @@ test("renewal atomically inserts the new deposit and linked withdrawal", async (
   const renewalSql = transactionQueries[1].text;
   assert.match(renewalSql, /INSERT INTO "FINANCE"\."DEPOSIT"/);
   assert.match(renewalSql, /INSERT INTO "FINANCE"\."WITHDRAWL"/);
+  assert.match(renewalSql, /'Automatic renewal'/);
+  assert.match(renewalSql, /"PRINCIPAL WITHDRAWN"/);
+  assert.match(renewalSql, /"TOTAL WITHDRAWN"/);
+  assert.match(renewalSql, /"PARTIAL REDEEM INDICATOR"/);
   assert.match(renewalSql, /new_deposit\."PRINCIPAL VALUE"/);
   assert.match(renewalSql, /source\."MATURITY DATE"/);
   assert.match(renewalSql, /NOT EXISTS/);
@@ -104,6 +108,102 @@ test("a deposit already renewed is reported as a conflict", async () => {
 
   assert.equal(response.statusCode, 409);
   assert.match(JSON.parse(response.body).error, /already have a withdrawal/);
+});
+
+function withdrawalInput(overrides = {}) {
+  return {
+    action: "withdrawDeposit",
+    id: 15,
+    withdrawalType: "partial",
+    principalWithdrawn: "500.00",
+    totalWithdrawn: "505.00",
+    transactionDate: "2026-03-01",
+    withdrawalPlan: "",
+    redeemable: true,
+    ...overrides,
+  };
+}
+
+test("partial withdrawal records the amounts and creates the proportional remainder deposit", async () => {
+  transactionResponse = [[], [{ withdrawalId: 7, remainingDepositId: 36 }]];
+  transactionQueries = null;
+
+  const response = await handler(event(withdrawalInput()));
+
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(JSON.parse(response.body), {
+    withdrawalId: 7,
+    remainingDepositId: 36,
+  });
+  assert.equal(transactionQueries.length, 2);
+  assert.match(transactionQueries[0].text, /pg_advisory_xact_lock/);
+  const withdrawalSql = transactionQueries[1].text;
+  assert.match(withdrawalSql, /"PARTIAL REDEEM INDICATOR"/);
+  assert.match(withdrawalSql, /"PRINCIPAL WITHDRAWN"/);
+  assert.match(withdrawalSql, /"TOTAL WITHDRAWN"/);
+  assert.match(withdrawalSql, /"WITHDRAWAL PLAN"/);
+  assert.match(withdrawalSql, /ROUND\(/);
+  assert.match(withdrawalSql, /source\."PROJECTED MATURITY VALUE"/);
+  assert.match(withdrawalSql, /source\."PRINCIPAL VALUE" -/);
+  assert.match(withdrawalSql, /WHERE w\."GIC" = d\.id\s*\)/);
+  assert.ok(transactionQueries[1].values.includes("500.00"));
+  assert.ok(transactionQueries[1].values.includes("505.00"));
+});
+
+test("full withdrawal records the full principal and does not create a remainder deposit", async () => {
+  transactionResponse = [[], [{ withdrawalId: 8, remainingDepositId: null }]];
+
+  const response = await handler(event(withdrawalInput({
+    withdrawalType: "full",
+    principalWithdrawn: "1000.00",
+    totalWithdrawn: "1050.00",
+  })));
+
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(JSON.parse(response.body), {
+    withdrawalId: 8,
+    remainingDepositId: null,
+  });
+  assert.ok(transactionQueries[1].values.includes(false));
+  assert.match(transactionQueries[1].text, /WHERE .*boolean/);
+});
+
+test("withdrawal requires a plan for a non-redeemable deposit", async () => {
+  transactionQueries = null;
+
+  const response = await handler(event(withdrawalInput({ redeemable: false })));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /withdrawal plan/);
+  assert.equal(transactionQueries, null);
+});
+
+test("non-redeemable withdrawal saves its selected plan", async () => {
+  transactionResponse = [[], [{ withdrawalId: 9, remainingDepositId: null }]];
+  transactionQueries = null;
+
+  const response = await handler(event(withdrawalInput({
+    withdrawalType: "full",
+    principalWithdrawn: "1000.00",
+    totalWithdrawn: "1000.00",
+    redeemable: false,
+    withdrawalPlan: "HBP",
+  })));
+
+  assert.equal(response.statusCode, 201);
+  assert.ok(transactionQueries[1].values.includes("HBP"));
+});
+
+test("partial withdrawal rejects a principal equal to the full balance", async () => {
+  transactionResponse = [[], []];
+  transactionQueries = null;
+
+  const response = await handler(event(withdrawalInput({
+    principalWithdrawn: "1000.00",
+  })));
+
+  assert.equal(response.statusCode, 409);
+  assert.ok(transactionQueries);
 });
 
 test("finance data endpoints reject requests without a signed session", async () => {
@@ -133,6 +233,8 @@ test("finance overview reads the three schema tables and identifies renewed depo
   assert.match(sqlQueries[1].text, /"FINANCE"\."WITHDRAWL"/);
   assert.match(sqlQueries[1].text, /EXISTS/);
   assert.match(sqlQueries[2].text, /"FINANCE"\."WITHDRAWL"/);
+  assert.match(sqlQueries[1].text, /has_partial_withdrawal/);
+  assert.match(sqlQueries[2].text, /"TOTAL WITHDRAWN"/);
 });
 
 test("joint account creation inserts one record for each holder with shared account details", async () => {

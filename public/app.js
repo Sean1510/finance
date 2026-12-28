@@ -1,6 +1,6 @@
 const API_URL = "/.netlify/functions/finance";
 const AUTH_URL = "/.netlify/functions/auth";
-const state = { accounts: [], deposits: [], withdrawals: [], selectedDeposit: null };
+const state = { accounts: [], deposits: [], withdrawals: [], selectedDeposit: null, selectedWithdrawalDeposit: null };
 
 const elements = {
   accountsList: document.querySelector("#accounts-list"),
@@ -19,6 +19,13 @@ const elements = {
   dialog: document.querySelector("#renew-dialog"),
   form: document.querySelector("#renew-form"),
   formError: document.querySelector("#form-error"),
+  withdrawDialog: document.querySelector("#withdraw-dialog"),
+  withdrawForm: document.querySelector("#withdraw-form"),
+  withdrawFormError: document.querySelector("#withdraw-form-error"),
+  withdrawalType: document.querySelectorAll('[name="withdrawalType"]'),
+  withdrawalPlanField: document.querySelector("#withdrawal-plan-field"),
+  withdrawalPlanInput: document.querySelector('[name="withdrawalPlan"]'),
+  partialWithdrawalNote: document.querySelector("#partial-withdrawal-note"),
   accountDialog: document.querySelector("#account-dialog"),
   accountForm: document.querySelector("#account-form"),
   accountFormError: document.querySelector("#account-form-error"),
@@ -116,7 +123,8 @@ function bankLogo(bankName) {
 }
 
 function openDeposits() {
-  return state.deposits.filter((deposit) => !deposit.has_withdrawal);
+  return state.deposits.filter((deposit) =>
+    !deposit.has_withdrawal && !deposit.has_partial_withdrawal);
 }
 
 function renderAccounts() {
@@ -176,8 +184,12 @@ function renderDeposits() {
   }
   elements.depositBody.innerHTML = filtered.map((deposit) => {
     const closed = Boolean(deposit.has_withdrawal);
-    const eligible = !closed && Boolean(deposit["MATURITY DATE"]);
+    const partiallyWithdrawn = Boolean(deposit.has_partial_withdrawal);
+    const eligible = !closed && !partiallyWithdrawn && Boolean(deposit["MATURITY DATE"]);
     const label = deposit["GIC TYPE"] || "Deposit";
+    const status = closed
+      ? (deposit.has_automatic_renewal ? "Renewed" : "Withdrawn")
+      : partiallyWithdrawn ? "Partially withdrawn" : "Open";
     return `
       <tr>
         <td><div class="deposit-cell"><span class="deposit-symbol" aria-hidden="true">▤</span><span><strong>${escapeHtml(label)}</strong><small>GIC ${escapeHtml(deposit.GIC || "—")} · #${escapeHtml(deposit.id)}</small></span></div></td>
@@ -186,8 +198,11 @@ function renderDeposits() {
         <td><span class="rate-pill">${escapeHtml(deposit["INTEREST RATE"] ?? "—")}%</span></td>
         <td>${dateText(deposit["MATURITY DATE"])}</td>
         <td class="money-cell">${amount(deposit["PROJECTED MATURITY VALUE"])}</td>
-        <td><span class="status-pill ${closed ? "closed" : ""}">${closed ? "Renewed" : "Open"}</span></td>
-        <td><button class="renew-button" type="button" data-renew-id="${escapeHtml(deposit.id)}" ${eligible ? "" : "disabled"}>${closed ? "Renewed" : eligible ? "Renew" : "No maturity date"}</button></td>
+        <td><span class="status-pill ${closed || partiallyWithdrawn ? "closed" : ""}">${status}</span></td>
+        <td><div class="deposit-actions">
+          <button class="renew-button" type="button" data-renew-id="${escapeHtml(deposit.id)}" ${eligible ? "" : "disabled"}>${closed ? status : partiallyWithdrawn ? status : eligible ? "Renew" : "No maturity date"}</button>
+          <button class="withdraw-button" type="button" data-withdraw-id="${escapeHtml(deposit.id)}" ${closed || partiallyWithdrawn ? "disabled" : ""}>${closed ? "Closed" : partiallyWithdrawn ? "Partial recorded" : "Withdraw"}</button>
+        </div></td>
       </tr>
     `;
   }).join("");
@@ -196,7 +211,7 @@ function renderDeposits() {
 function renderWithdrawals() {
   elements.withdrawalMeta.textContent = `${state.withdrawals.length} ${state.withdrawals.length === 1 ? "transaction" : "transactions"}`;
   if (!state.withdrawals.length) {
-    elements.withdrawalBody.innerHTML = '<tr><td colspan="4" class="empty-cell">No withdrawals recorded yet.</td></tr>';
+    elements.withdrawalBody.innerHTML = '<tr><td colspan="7" class="empty-cell">No withdrawals recorded yet.</td></tr>';
     return;
   }
   elements.withdrawalBody.innerHTML = state.withdrawals.slice(0, 8).map((withdrawal) => `
@@ -204,7 +219,10 @@ function renderWithdrawals() {
       <td><span class="withdrawal-label">${escapeHtml(withdrawal.certificate_type || "Deposit withdrawal")}</span><br><small>GIC ${escapeHtml(withdrawal.certificate_number || "—")} · #${escapeHtml(withdrawal.GIC)}</small></td>
       <td><span class="bank-account-cell">${bankLogo(withdrawal.bank_name)}<span>${escapeHtml(accountLabel(withdrawal))}</span></span></td>
       <td class="withdrawal-date">${dateText(withdrawal["TRANSACTION DATE"])}</td>
-      <td class="withdrawal-amount">${amount(withdrawal.AMOUNT)}</td>
+      <td><span class="status-pill ${withdrawal["PARTIAL REDEEM INDICATOR"] ? "" : "closed"}">${withdrawal["PARTIAL REDEEM INDICATOR"] ? "Yes" : "No"}</span></td>
+      <td class="money-cell">${amount(withdrawal["PRINCIPAL WITHDRAWN"])}</td>
+      <td class="withdrawal-amount">${amount(withdrawal["TOTAL WITHDRAWN"])}</td>
+      <td>${escapeHtml(withdrawal["WITHDRAWAL PLAN"] || "—")}</td>
     </tr>
   `).join("");
 }
@@ -244,7 +262,7 @@ async function loadData() {
     elements.error.hidden = false;
     elements.accountsList.innerHTML = '<div class="empty-accounts">Account data is unavailable.</div>';
     elements.depositBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Deposit data is unavailable.</td></tr>';
-    elements.withdrawalBody.innerHTML = '<tr><td colspan="4" class="empty-cell">Withdrawal data is unavailable.</td></tr>';
+    elements.withdrawalBody.innerHTML = '<tr><td colspan="7" class="empty-cell">Withdrawal data is unavailable.</td></tr>';
     elements.totalPrincipal.textContent = "—";
     elements.openDepositCount.textContent = "Data unavailable";
     elements.accountCount.textContent = "—";
@@ -369,6 +387,82 @@ async function submitRenewal(event) {
   }
 }
 
+function selectedWithdrawalType() {
+  return [...elements.withdrawalType].find((input) => input.checked)?.value || "partial";
+}
+
+function updateWithdrawalForm() {
+  const deposit = state.selectedWithdrawalDeposit;
+  if (!deposit) return;
+
+  const partial = selectedWithdrawalType() === "partial";
+  const principalInput = elements.withdrawForm.elements.namedItem("principalWithdrawn");
+  principalInput.readOnly = !partial;
+  principalInput.value = partial ? "" : String(deposit["PRINCIPAL VALUE"]);
+  principalInput.max = partial
+    ? String(Math.max(0, Number(deposit["PRINCIPAL VALUE"]) - 0.01))
+    : String(deposit["PRINCIPAL VALUE"]);
+  elements.partialWithdrawalNote.hidden = !partial;
+  const planRequired = deposit.REDEEMABLE !== true;
+  elements.withdrawalPlanField.hidden = !planRequired;
+  elements.withdrawalPlanInput.required = planRequired;
+}
+
+function openWithdrawal(deposit) {
+  state.selectedWithdrawalDeposit = deposit;
+  elements.withdrawForm.reset();
+  elements.withdrawFormError.hidden = true;
+  elements.withdrawForm.elements.namedItem("transactionDate").value =
+    new Date().toISOString().slice(0, 10);
+  document.querySelector("#withdraw-description").textContent =
+    `${deposit["GIC TYPE"] || "Deposit"} · GIC ${deposit.GIC || "—"} · ${accountLabel(deposit)}. Current principal ${amount(deposit["PRINCIPAL VALUE"])}.`;
+  updateWithdrawalForm();
+  elements.withdrawDialog.showModal();
+  elements.withdrawForm.elements.namedItem("principalWithdrawn").focus();
+}
+
+async function submitWithdrawal(event) {
+  event.preventDefault();
+  const deposit = state.selectedWithdrawalDeposit;
+  if (!deposit) return;
+
+  elements.withdrawFormError.hidden = true;
+  const form = new FormData(elements.withdrawForm);
+  const submitButton = document.querySelector("#submit-withdrawal");
+  submitButton.disabled = true;
+  submitButton.textContent = "Saving withdrawal…";
+
+  try {
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "withdrawDeposit",
+        id: deposit.id,
+        withdrawalType: form.get("withdrawalType"),
+        principalWithdrawn: form.get("principalWithdrawn"),
+        totalWithdrawn: form.get("totalWithdrawn"),
+        transactionDate: form.get("transactionDate"),
+        withdrawalPlan: form.get("withdrawalPlan"),
+        redeemable: deposit.REDEEMABLE,
+      }),
+    });
+    const result = await readApiResponse(response);
+    if (!response.ok) throw new Error(result.error || "The withdrawal could not be completed.");
+    elements.withdrawDialog.close();
+    showToast(result.remainingDepositId
+      ? "Partial withdrawal saved. The remaining deposit is ready."
+      : "Full withdrawal saved.");
+    await loadData();
+  } catch (error) {
+    elements.withdrawFormError.textContent = error.message;
+    elements.withdrawFormError.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+    submitButton.innerHTML = 'Confirm withdrawal <span aria-hidden="true">→</span>';
+  }
+}
+
 function openAccountForm() {
   elements.accountForm.reset();
   elements.accountFormError.hidden = true;
@@ -431,9 +525,22 @@ document.querySelector("#logout-button").addEventListener("click", lockDashboard
 elements.depositSearch.addEventListener("input", renderDeposits);
 elements.depositBody.addEventListener("click", (event) => {
   const button = event.target.closest("[data-renew-id]");
-  if (!button || button.disabled) return;
-  const deposit = state.deposits.find((entry) => String(entry.id) === button.dataset.renewId);
-  if (deposit) openRenewal(deposit);
+  const withdrawButton = event.target.closest("[data-withdraw-id]");
+  if (button && !button.disabled) {
+    const deposit = state.deposits.find((entry) => String(entry.id) === button.dataset.renewId);
+    if (deposit) openRenewal(deposit);
+    return;
+  }
+  if (!withdrawButton || withdrawButton.disabled) return;
+  const deposit = state.deposits.find((entry) => String(entry.id) === withdrawButton.dataset.withdrawId);
+  if (deposit) openWithdrawal(deposit);
+});
+elements.withdrawForm.addEventListener("submit", submitWithdrawal);
+elements.withdrawalType.forEach((input) => input.addEventListener("change", updateWithdrawalForm));
+document.querySelector("#close-withdraw-dialog").addEventListener("click", () => elements.withdrawDialog.close());
+document.querySelector("#cancel-withdrawal").addEventListener("click", () => elements.withdrawDialog.close());
+elements.withdrawDialog.addEventListener("click", (event) => {
+  if (event.target === elements.withdrawDialog) elements.withdrawDialog.close();
 });
 elements.form.addEventListener("submit", submitRenewal);
 document.querySelector("#add-account-button").addEventListener("click", openAccountForm);

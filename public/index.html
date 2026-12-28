@@ -107,7 +107,7 @@
             <div class="table-frame">
               <table>
                 <thead>
-                  <tr><th>DEPOSIT</th><th>ACCOUNT</th><th>PRINCIPAL</th><th>RATE</th><th>MATURITY</th><th>PROJECTED VALUE</th><th>STATUS</th><th></th></tr>
+                  <tr><th>DEPOSIT</th><th>ACCOUNT</th><th>PRINCIPAL</th><th>RATE</th><th>MATURITY</th><th>PROJECTED VALUE</th><th>STATUS</th><th>ACTIONS</th></tr>
                 </thead>
                 <tbody id="deposits-body">
                   <tr><td colspan="8" class="loading-cell">Loading your deposits…</td></tr>
@@ -123,9 +123,9 @@
             </div>
             <div class="table-frame">
               <table class="withdrawal-table">
-                <thead><tr><th>DEPOSIT</th><th>ACCOUNT</th><th>TRANSACTION DATE</th><th>AMOUNT</th></tr></thead>
+                <thead><tr><th>DEPOSIT</th><th>ACCOUNT</th><th>DATE</th><th>PARTIAL</th><th>PRINCIPAL WITHDRAWN</th><th>TOTAL WITHDRAWN</th><th>PLAN</th></tr></thead>
                 <tbody id="withdrawals-body">
-                  <tr><td colspan="4" class="loading-cell">Loading your withdrawals…</td></tr>
+                  <tr><td colspan="7" class="loading-cell">Loading your withdrawals…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -172,6 +172,52 @@
         <div class="dialog-actions">
           <button type="button" class="button-secondary" id="cancel-renewal">Cancel</button>
           <button type="submit" class="button-primary" id="submit-renewal">Confirm renewal <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="withdraw-dialog" class="renew-dialog" aria-labelledby="withdraw-title">
+      <form id="withdraw-form">
+        <div class="dialog-heading">
+          <div class="dialog-icon" aria-hidden="true">↗</div>
+          <button class="dialog-close" type="button" id="close-withdraw-dialog" aria-label="Close withdrawal form">×</button>
+          <p class="eyebrow">DEPOSIT WITHDRAWAL</p>
+          <h2 id="withdraw-title">Withdraw from deposit</h2>
+          <p id="withdraw-description" class="dialog-copy"></p>
+        </div>
+        <div id="withdraw-form-error" class="notice error-notice" role="alert" hidden></div>
+        <fieldset class="withdrawal-type-fieldset">
+          <legend>Withdrawal type</legend>
+          <label class="withdrawal-type-option">
+            <input type="radio" name="withdrawalType" value="partial" checked>
+            <span><strong>Partial withdrawal</strong><small>Keep the remaining principal invested</small></span>
+          </label>
+          <label class="withdrawal-type-option">
+            <input type="radio" name="withdrawalType" value="full">
+            <span><strong>Full withdrawal</strong><small>Close the remaining deposit</small></span>
+          </label>
+        </fieldset>
+        <div class="form-grid">
+          <label class="form-field">
+            <span>Principal withdrawn</span>
+            <div class="input-prefix"><span>$</span><input name="principalWithdrawn" type="number" min="0.01" step="0.01" required></div>
+          </label>
+          <label class="form-field">
+            <span>Total withdrawn</span>
+            <div class="input-prefix"><span>$</span><input name="totalWithdrawn" type="number" min="0.01" step="0.01" required></div>
+          </label>
+          <label class="form-field">
+            <span>Transaction date</span>
+            <input name="transactionDate" type="date" required>
+          </label>
+          <label class="form-field withdrawal-plan-field" id="withdrawal-plan-field" hidden>
+            <span>Withdrawal plan <small>Required for non-redeemable deposits</small></span>
+            <input name="withdrawalPlan" type="text" maxlength="120" list="withdrawal-plan-suggestions" placeholder="e.g. HBP, LLP">
+          </label>
+        </div>
+        <div class="renewal-note" id="partial-withdrawal-note"><span aria-hidden="true">ⓘ</span><span>A new deposit record will hold the remaining principal. Its projected maturity value will be reduced proportionally.</span></div>
+        <div class="dialog-actions">
+          <button type="button" class="button-secondary" id="cancel-withdrawal">Cancel</button>
+          <button type="submit" class="button-primary" id="submit-withdrawal">Confirm withdrawal <span aria-hidden="true">→</span></button>
         </div>
       </form>
     </dialog>
@@ -249,6 +295,11 @@
       </form>
     </div>
     <datalist id="rate-suggestions"></datalist>
+    <datalist id="withdrawal-plan-suggestions">
+      <option value="HBP"></option>
+      <option value="LLP"></option>
+      <option value="Other"></option>
+    </datalist>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="/app.js" defer></script>
   </body>

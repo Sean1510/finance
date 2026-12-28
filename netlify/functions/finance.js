@@ -95,7 +95,21 @@ async function listFinance(sql) {
           SELECT 1
           FROM "FINANCE"."WITHDRAWL" AS w
           WHERE w."GIC" = d.id
-        ) AS has_withdrawal
+            AND NOT w."PARTIAL REDEEM INDICATOR"
+        ) AS has_withdrawal,
+        EXISTS (
+          SELECT 1
+          FROM "FINANCE"."WITHDRAWL" AS w
+          WHERE w."GIC" = d.id
+            AND w."PARTIAL REDEEM INDICATOR"
+        ) AS has_partial_withdrawal,
+        EXISTS (
+          SELECT 1
+          FROM "FINANCE"."WITHDRAWL" AS w
+          WHERE w."GIC" = d.id
+            AND NOT w."PARTIAL REDEEM INDICATOR"
+            AND w."WITHDRAWAL PLAN" = 'Automatic renewal'
+        ) AS has_automatic_renewal
       FROM "FINANCE"."DEPOSIT" AS d
       LEFT JOIN "FINANCE"."ACCOUNT" AS a ON a.id = d."ACCOUNT ID"
       ORDER BY d."MATURITY DATE" ASC NULLS LAST, d.id DESC
@@ -105,7 +119,10 @@ async function listFinance(sql) {
         w.id,
         w."GIC",
         w."TRANSACTION DATE",
-        w."AMOUNT",
+        w."PARTIAL REDEEM INDICATOR",
+        w."PRINCIPAL WITHDRAWN",
+        w."TOTAL WITHDRAWN",
+        w."WITHDRAWAL PLAN",
         d."GIC" AS certificate_number,
         d."GIC TYPE" AS certificate_type,
         a."INSTITUTION NUMBER" AS institution_number,
@@ -276,8 +293,21 @@ async function renewDeposit(sql, body) {
           RETURNING id, "PRINCIPAL VALUE"
         ),
         new_withdrawal AS (
-          INSERT INTO "FINANCE"."WITHDRAWL" ("GIC", "TRANSACTION DATE", "AMOUNT")
-          SELECT source.id, source."MATURITY DATE", new_deposit."PRINCIPAL VALUE"
+          INSERT INTO "FINANCE"."WITHDRAWL" (
+            "GIC",
+            "TRANSACTION DATE",
+            "PARTIAL REDEEM INDICATOR",
+            "PRINCIPAL WITHDRAWN",
+            "TOTAL WITHDRAWN",
+            "WITHDRAWAL PLAN"
+          )
+          SELECT
+            source.id,
+            source."MATURITY DATE",
+            false,
+            new_deposit."PRINCIPAL VALUE",
+            new_deposit."PRINCIPAL VALUE",
+            'Automatic renewal'
           FROM source
           CROSS JOIN new_deposit
           RETURNING id
@@ -303,6 +333,147 @@ async function renewDeposit(sql, body) {
   } catch (error) {
     console.error("Could not renew deposit", error);
     return respond(500, { error: "The renewal could not be completed. Please try again." });
+  }
+}
+
+async function withdrawDeposit(sql, body) {
+  const id = Number(body.id);
+  const withdrawalType = body.withdrawalType;
+  const isPartial = withdrawalType === "partial";
+  const principal = body.principalWithdrawn;
+  const total = body.totalWithdrawn;
+  const transactionDate = body.transactionDate;
+  const plan = body.withdrawalPlan;
+
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return respond(400, { error: "Choose a valid deposit." });
+  }
+  if (withdrawalType !== "partial" && withdrawalType !== "full") {
+    return respond(400, { error: "Choose a partial or full withdrawal." });
+  }
+  if (!validAmount(principal) || !validAmount(total)) {
+    return respond(400, { error: "Enter a positive principal withdrawn and total withdrawn amount." });
+  }
+  if (!validDate(transactionDate)) {
+    return respond(400, { error: "Enter a valid withdrawal date." });
+  }
+  if (plan !== undefined && plan !== null &&
+      (typeof plan !== "string" || plan.trim().length > 120)) {
+    return respond(400, { error: "The withdrawal plan must be 120 characters or fewer." });
+  }
+
+  const trimmedPlan = typeof plan === "string" ? plan.trim() : "";
+  if (body.redeemable !== null && typeof body.redeemable !== "boolean") {
+    return respond(400, { error: "Deposit redeemability could not be verified. Refresh the page and try again." });
+  }
+  if (body.redeemable !== true && !trimmedPlan) {
+    return respond(400, { error: "Enter the withdrawal plan for this non-redeemable deposit." });
+  }
+
+  try {
+    const [, withdrawalResult] = await sql.transaction([
+      sql`SELECT pg_advisory_xact_lock(${LOCK_NAMESPACE}, ${id})`,
+      sql`
+        WITH source AS MATERIALIZED (
+          SELECT d.*
+          FROM "FINANCE"."DEPOSIT" AS d
+          WHERE d.id = ${id}
+            AND NOT EXISTS (
+              SELECT 1
+              FROM "FINANCE"."WITHDRAWL" AS w
+              WHERE w."GIC" = d.id
+            )
+            AND (
+              (${isPartial}::boolean AND ${principal}::numeric < d."PRINCIPAL VALUE")
+              OR
+              (NOT ${isPartial}::boolean AND ${principal}::numeric = d."PRINCIPAL VALUE")
+            )
+            AND (d."REDEEMABLE" IS TRUE OR NULLIF(${trimmedPlan}, '') IS NOT NULL)
+        ),
+        new_withdrawal AS (
+          INSERT INTO "FINANCE"."WITHDRAWL" (
+            "GIC",
+            "TRANSACTION DATE",
+            "PARTIAL REDEEM INDICATOR",
+            "PRINCIPAL WITHDRAWN",
+            "TOTAL WITHDRAWN",
+            "WITHDRAWAL PLAN"
+          )
+          SELECT
+            source.id,
+            ${transactionDate}::date,
+            ${isPartial}::boolean,
+            ${principal}::numeric,
+            ${total}::numeric,
+            NULLIF(${trimmedPlan}, '')
+          FROM source
+          RETURNING id
+        ),
+        remaining_deposit AS (
+          INSERT INTO "FINANCE"."DEPOSIT" (
+            "GIC",
+            "GIC TYPE",
+            "PAYMENT FREQUENCY",
+            "INTEREST RATE",
+            "MATURITY DATE",
+            "PRINCIPAL VALUE",
+            "PROJECTED MATURITY VALUE",
+            "REDEEMABLE",
+            "ACCOUNT ID",
+            "CURRENT MATURITY INSTRUCTIONS",
+            "DEPOSITED TO BANK ACCOUNT",
+            "ISSUE DATE"
+          )
+          SELECT
+            source."GIC",
+            source."GIC TYPE",
+            source."PAYMENT FREQUENCY",
+            source."INTEREST RATE",
+            source."MATURITY DATE",
+            source."PRINCIPAL VALUE" - ${principal}::numeric,
+            ROUND(
+              source."PROJECTED MATURITY VALUE"
+              * (source."PRINCIPAL VALUE" - ${principal}::numeric)
+              / NULLIF(source."PRINCIPAL VALUE", 0),
+              2
+            ),
+            source."REDEEMABLE",
+            source."ACCOUNT ID",
+            source."CURRENT MATURITY INSTRUCTIONS",
+            source."DEPOSITED TO BANK ACCOUNT",
+            source."ISSUE DATE"
+          FROM source
+          CROSS JOIN new_withdrawal
+          WHERE ${isPartial}::boolean
+          RETURNING id
+        )
+        SELECT
+          new_withdrawal.id AS "withdrawalId",
+          remaining_deposit.id AS "remainingDepositId"
+        FROM new_withdrawal
+        LEFT JOIN remaining_deposit ON true
+      `,
+    ]);
+
+    const created = withdrawalResult[0];
+    if (!created) {
+      return respond(409, {
+        error: "This deposit cannot be withdrawn with those details. It may already have a withdrawal, or the principal amount may not match the deposit balance.",
+      });
+    }
+
+    return respond(201, {
+      withdrawalId: created.withdrawalId,
+      remainingDepositId: created.remainingDepositId,
+    });
+  } catch (error) {
+    console.error("Could not withdraw deposit", error);
+    const sqlState = typeof error?.code === "string" && /^\d{5}$/.test(error.code)
+      ? ` (SQLSTATE ${error.code})`
+      : "";
+    return respond(500, {
+      error: `The withdrawal could not be saved${sqlState}. Check the WITHDRAWL migration and database permissions.`,
+    });
   }
 }
 
@@ -341,6 +512,9 @@ exports.handler = async (event) => {
     }
     if (body.action === "createAccount") {
       return await createAccount(sql, body);
+    }
+    if (body.action === "withdrawDeposit") {
+      return await withdrawDeposit(sql, body);
     }
     return await renewDeposit(sql, body);
   } catch (error) {

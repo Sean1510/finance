@@ -1,0 +1,43 @@
+DO $migration$
+DECLARE
+  has_amount boolean;
+  has_total_withdrawn boolean;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'FINANCE'
+      AND table_name = 'WITHDRAWL'
+      AND column_name = 'AMOUNT'
+  ) INTO has_amount;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'FINANCE'
+      AND table_name = 'WITHDRAWL'
+      AND column_name = 'TOTAL WITHDRAWN'
+  ) INTO has_total_withdrawn;
+
+  IF has_amount AND NOT has_total_withdrawn THEN
+    ALTER TABLE "FINANCE"."WITHDRAWL" RENAME COLUMN "AMOUNT" TO "TOTAL WITHDRAWN";
+  ELSIF NOT has_total_withdrawn THEN
+    RAISE EXCEPTION 'Expected FINANCE.WITHDRAWL.AMOUNT or FINANCE.WITHDRAWL.TOTAL WITHDRAWN';
+  END IF;
+END
+$migration$;
+
+ALTER TABLE "FINANCE"."WITHDRAWL"
+  ADD COLUMN IF NOT EXISTS "PARTIAL REDEEM INDICATOR" boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS "PRINCIPAL WITHDRAWN" numeric(12, 2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "WITHDRAWAL PLAN" text;
+
+UPDATE "FINANCE"."WITHDRAWL"
+SET
+  "PRINCIPAL WITHDRAWN" = CASE
+    WHEN "PRINCIPAL WITHDRAWN" = 0 THEN COALESCE("TOTAL WITHDRAWN", 0)
+    ELSE "PRINCIPAL WITHDRAWN"
+  END,
+  "WITHDRAWAL PLAN" = COALESCE("WITHDRAWAL PLAN", 'Automatic renewal')
+WHERE NOT "PARTIAL REDEEM INDICATOR"
+  AND ("PRINCIPAL WITHDRAWN" = 0 OR "WITHDRAWAL PLAN" IS NULL);

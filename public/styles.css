@@ -141,6 +141,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .renew-button { padding: 6px 9px; border: 1px solid #dce8de; border-radius: 6px; background: #fff; color: #3f7750; font-size: 9px; font-weight: 700; transition: .15s ease; }
 .renew-button:hover:not(:disabled) { border-color: #36714c; background: #f1f7f2; }
 .renew-button:disabled { border-color: transparent; background: transparent; color: #a5ada7; cursor: default; }
+.deposit-actions { display: flex; align-items: center; gap: 5px; }
+.withdraw-button { padding: 6px 9px; border: 1px solid #e6e9e6; border-radius: 6px; background: #fff; color: #6f7c73; font-size: 9px; font-weight: 600; }
+.withdraw-button:hover:not(:disabled) { border-color: #bed4c3; background: #f4f8f4; color: #39734d; }
+.withdraw-button:disabled { border-color: transparent; background: transparent; color: #a5ada7; cursor: default; }
 .loading-cell, .empty-cell { height: 76px; color: #98a29b; text-align: center; }
 .withdrawal-table td { height: 47px; }
 .withdrawal-label { color: #344339; font-weight: 600; }
@@ -158,6 +162,16 @@ tbody tr:last-child td { border-bottom: 0; }
 .dialog-icon { display: grid; place-items: center; width: 37px; height: 37px; margin-bottom: 13px; border-radius: 10px; background: #eaf3eb; color: #49805a; font-size: 20px; }
 .dialog-close { position: absolute; top: 0; right: 0; width: 30px; height: 30px; border: 0; border-radius: 7px; background: #f5f7f5; color: #77837b; font-size: 20px; }
 .dialog-heading .eyebrow { margin: 0 0 5px; }.dialog-heading h2 { font-size: 21px; }.dialog-copy { margin: 7px 0 0; color: #859189; font-size: 11px; line-height: 1.5; }
+.withdrawal-type-fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 15px; padding: 0; border: 0; }
+.withdrawal-type-fieldset legend { margin-bottom: 7px; color: #66736a; font-size: 10px; font-weight: 600; }
+.withdrawal-type-option { display: flex; align-items: start; gap: 8px; min-width: 0; padding: 10px; border: 1px solid #e5eae5; border-radius: 7px; cursor: pointer; }
+.withdrawal-type-option:has(input:checked) { border-color: #a6c5ac; background: #f3f8f3; }
+.withdrawal-type-option input { margin: 2px 0 0; accent-color: var(--green); }
+.withdrawal-type-option span { display: grid; gap: 4px; }
+.withdrawal-type-option strong { color: #49584e; font-size: 10px; }
+.withdrawal-type-option small { color: #929d95; font-size: 9px; line-height: 1.4; }
+.withdrawal-plan-field[hidden] { display: none; }
+.withdrawal-plan-field { grid-column: 1/-1; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px 12px; }
 .form-field { display: grid; gap: 6px; min-width: 0; }
 .joint-holder-field[hidden] { display: none; }
