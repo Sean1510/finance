@@ -99,7 +99,7 @@ function bankLogo(bankName) {
     { match: /\brbc\b|royal bank/, mark: "RBC", className: "bank-logo-rbc" },
     { match: /\btd\b|toronto-dominion/, mark: "TD", className: "bank-logo-td" },
     { match: /\bbmo\b|bank of montreal/, mark: "BMO", className: "bank-logo-bmo" },
-    { match: /scotia|bank of nova scotia/, mark: "S", className: "bank-logo-scotia" },
+    { match: /scotia|bank of nova scotia/, mark: "S", className: "bank-logo-scotia", logo: "/images/scotiabank-logo.png" },
     { match: /national bank|banque nationale/, mark: "N", className: "bank-logo-national" },
     { match: /tangerine/, mark: "T", className: "bank-logo-tangerine" },
     { match: /\beq bank\b|\beq\b/, mark: "EQ", className: "bank-logo-eq" },
