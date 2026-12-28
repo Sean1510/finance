@@ -19,6 +19,9 @@ const elements = {
   dialog: document.querySelector("#renew-dialog"),
   form: document.querySelector("#renew-form"),
   formError: document.querySelector("#form-error"),
+  accountDialog: document.querySelector("#account-dialog"),
+  accountForm: document.querySelector("#account-form"),
+  accountFormError: document.querySelector("#account-form-error"),
   toast: document.querySelector("#toast"),
 };
 const loginScreen = document.querySelector("#login-screen");
@@ -67,8 +70,29 @@ function addOneYear(value) {
 }
 
 function accountLabel(deposit) {
-  const parts = [deposit.institution_number, deposit.account_number].filter(Boolean);
+  const parts = [deposit.bank_name, deposit.account_number].filter(Boolean);
   return parts.length ? parts.join(" · ") : (deposit.account_type || "Account unavailable");
+}
+
+function bankLogo(bankName) {
+  const name = String(bankName || "").trim();
+  const normalized = name.toLowerCase();
+  const brands = [
+    { match: /\bcibc\b|canadian imperial/, mark: "CIBC", className: "bank-logo-cibc" },
+    { match: /\brbc\b|royal bank/, mark: "RBC", className: "bank-logo-rbc" },
+    { match: /\btd\b|toronto-dominion/, mark: "TD", className: "bank-logo-td" },
+    { match: /\bbmo\b|bank of montreal/, mark: "BMO", className: "bank-logo-bmo" },
+    { match: /scotia|bank of nova scotia/, mark: "S", className: "bank-logo-scotia" },
+    { match: /national bank|banque nationale/, mark: "N", className: "bank-logo-national" },
+    { match: /tangerine/, mark: "T", className: "bank-logo-tangerine" },
+    { match: /\beq bank\b|\beq\b/, mark: "EQ", className: "bank-logo-eq" },
+    { match: /simplii/, mark: "S", className: "bank-logo-simplii" },
+    { match: /desjardins/, mark: "D", className: "bank-logo-desjardins" },
+  ];
+  const brand = brands.find((entry) => entry.match.test(normalized));
+  const mark = brand ? brand.mark : name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase() || "B";
+  const className = brand ? brand.className : "bank-logo-generic";
+  return `<span class="bank-logo ${className}" role="img" aria-label="${escapeHtml(name || "Bank")} logo">${escapeHtml(mark)}</span>`;
 }
 
 function openDeposits() {
@@ -84,11 +108,15 @@ function renderAccounts() {
   elements.accountsList.innerHTML = state.accounts.map((account) => `
     <article class="account-card">
       <div class="account-top">
-        <span class="bank-mark" aria-hidden="true">${escapeHtml(String(account["INSTITUTION NUMBER"] || "B").slice(0, 1))}</span>
+        ${bankLogo(account["BANK NAME"])}
         <span class="account-type">${escapeHtml(account.TYPE || "Account")}</span>
       </div>
-      <strong>${escapeHtml(account["INSTITUTION NUMBER"] || "Financial institution")}</strong>
-      <p>Account ${escapeHtml(account["ACCOUNT NUMBER"] || "—")}${account["TRANSIT NUMBER"] ? ` · Transit ${escapeHtml(account["TRANSIT NUMBER"])}` : ""}</p>
+      <strong>${escapeHtml(account["BANK NAME"] || "Financial institution")}</strong>
+      <p>${escapeHtml(account["ACCOUNT HOLDER"] || "Account holder unavailable")}${account["JOINT ACCOUNT"] ? " · Joint" : ""}</p>
+      <div class="account-details">
+        <span>•• ${escapeHtml(String(account["ACCOUNT NUMBER"] || "—").slice(-4))}</span>
+        <span>Initial balance <strong>${amount(account["INITIAL BALANCE"])}</strong></span>
+      </div>
     </article>
   `).join("");
 }
@@ -133,7 +161,7 @@ function renderDeposits() {
     return `
       <tr>
         <td><div class="deposit-cell"><span class="deposit-symbol" aria-hidden="true">▤</span><span><strong>${escapeHtml(label)}</strong><small>GIC ${escapeHtml(deposit.GIC || "—")} · #${escapeHtml(deposit.id)}</small></span></div></td>
-        <td>${escapeHtml(accountLabel(deposit))}</td>
+        <td><span class="bank-account-cell">${bankLogo(deposit.bank_name)}<span>${escapeHtml(accountLabel(deposit))}</span></span></td>
         <td class="money-cell">${amount(deposit["PRINCIPAL VALUE"])}</td>
         <td><span class="rate-pill">${escapeHtml(deposit["INTEREST RATE"] ?? "—")}%</span></td>
         <td>${dateText(deposit["MATURITY DATE"])}</td>
@@ -154,7 +182,7 @@ function renderWithdrawals() {
   elements.withdrawalBody.innerHTML = state.withdrawals.slice(0, 8).map((withdrawal) => `
     <tr>
       <td><span class="withdrawal-label">${escapeHtml(withdrawal.certificate_type || "Deposit withdrawal")}</span><br><small>GIC ${escapeHtml(withdrawal.certificate_number || "—")} · #${escapeHtml(withdrawal.GIC)}</small></td>
-      <td>${escapeHtml(accountLabel(withdrawal))}</td>
+      <td><span class="bank-account-cell">${bankLogo(withdrawal.bank_name)}<span>${escapeHtml(accountLabel(withdrawal))}</span></span></td>
       <td class="withdrawal-date">${dateText(withdrawal["TRANSACTION DATE"])}</td>
       <td class="withdrawal-amount">${amount(withdrawal.AMOUNT)}</td>
     </tr>
@@ -321,6 +349,51 @@ async function submitRenewal(event) {
   }
 }
 
+function openAccountForm() {
+  elements.accountForm.reset();
+  elements.accountFormError.hidden = true;
+  elements.accountDialog.showModal();
+  elements.accountForm.elements.namedItem("accountHolder").focus();
+}
+
+async function submitAccount(event) {
+  event.preventDefault();
+  elements.accountFormError.hidden = true;
+  const form = new FormData(elements.accountForm);
+  const submitButton = document.querySelector("#submit-account");
+  submitButton.disabled = true;
+  submitButton.textContent = "Saving account…";
+
+  try {
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "createAccount",
+        accountHolder: form.get("accountHolder"),
+        bankName: form.get("bankName"),
+        institutionNumber: form.get("institutionNumber"),
+        transitNumber: form.get("transitNumber"),
+        accountNumber: form.get("accountNumber"),
+        type: form.get("type"),
+        jointAccount: form.has("jointAccount"),
+        initialBalance: form.get("initialBalance"),
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "The account could not be saved.");
+    elements.accountDialog.close();
+    showToast("Account added.");
+    await loadData();
+  } catch (error) {
+    elements.accountFormError.textContent = error.message;
+    elements.accountFormError.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+    submitButton.innerHTML = 'Save account <span aria-hidden="true">→</span>';
+  }
+}
+
 document.querySelector("#today-label").textContent = new Intl.DateTimeFormat(undefined, {
   weekday: "short", month: "short", day: "numeric",
 }).format(new Date());
@@ -335,6 +408,13 @@ elements.depositBody.addEventListener("click", (event) => {
   if (deposit) openRenewal(deposit);
 });
 elements.form.addEventListener("submit", submitRenewal);
+document.querySelector("#add-account-button").addEventListener("click", openAccountForm);
+elements.accountForm.addEventListener("submit", submitAccount);
+document.querySelector("#close-account-dialog").addEventListener("click", () => elements.accountDialog.close());
+document.querySelector("#cancel-account").addEventListener("click", () => elements.accountDialog.close());
+elements.accountDialog.addEventListener("click", (event) => {
+  if (event.target === elements.accountDialog) elements.accountDialog.close();
+});
 document.querySelector("#close-dialog").addEventListener("click", () => elements.dialog.close());
 document.querySelector("#cancel-renewal").addEventListener("click", () => elements.dialog.close());
 elements.dialog.addEventListener("click", (event) => {

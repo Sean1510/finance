@@ -8,16 +8,23 @@ process.env.SESSION_SECRET = "test-session-secret-that-is-at-least-32-characters
 
 let transactionQueries;
 let transactionResponse;
+let sqlResponse = [];
+let sqlQueries = [];
 
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === "@neondatabase/serverless") {
     return {
       neon: () => {
-        const sql = (strings, ...values) => ({
-          text: strings.join(" $parameter "),
-          values,
-        });
+        const sql = (strings, ...values) => {
+          const query = {
+            text: strings.join(" $parameter "),
+            values,
+            then: (resolve, reject) => Promise.resolve(sqlResponse).then(resolve, reject),
+          };
+          sqlQueries.push(query);
+          return query;
+        };
         sql.transaction = async (queries) => {
           transactionQueries = queries;
           return transactionResponse;
@@ -109,13 +116,72 @@ test("finance data endpoints reject requests without a signed session", async ()
 });
 
 test("finance overview reads the three schema tables and identifies renewed deposits", async () => {
+  sqlQueries = [];
   const response = await handler(event(undefined, "GET"));
 
   assert.equal(response.statusCode, 200);
-  const queries = JSON.parse(response.body);
-  assert.match(queries.accounts.text, /"FINANCE"\."ACCOUNT"/);
-  assert.match(queries.deposits.text, /"FINANCE"\."DEPOSIT"/);
-  assert.match(queries.deposits.text, /"FINANCE"\."WITHDRAWL"/);
-  assert.match(queries.deposits.text, /EXISTS/);
-  assert.match(queries.withdrawals.text, /"FINANCE"\."WITHDRAWL"/);
+  assert.equal(sqlQueries.length, 3);
+  assert.match(sqlQueries[0].text, /"FINANCE"\."ACCOUNT"/);
+  assert.match(sqlQueries[0].text, /"BANK NAME"/);
+  assert.match(sqlQueries[0].text, /"ACCOUNT HOLDER"/);
+  assert.match(sqlQueries[0].text, /"JOINT ACCOUNT"/);
+  assert.match(sqlQueries[0].text, /"INITIAL BALANCE"/);
+  assert.match(sqlQueries[1].text, /"FINANCE"\."DEPOSIT"/);
+  assert.match(sqlQueries[1].text, /"FINANCE"\."WITHDRAWL"/);
+  assert.match(sqlQueries[1].text, /EXISTS/);
+  assert.match(sqlQueries[2].text, /"FINANCE"\."WITHDRAWL"/);
+});
+
+test("account creation inserts all account details and returns the new account", async () => {
+  const account = {
+    id: 12,
+    "BANK NAME": "CIBC",
+    "ACCOUNT HOLDER": "Alex Example",
+    "JOINT ACCOUNT": true,
+    "INITIAL BALANCE": "1250.00",
+  };
+  sqlResponse = [account];
+  sqlQueries = [];
+
+  const response = await handler(event({
+    action: "createAccount",
+    accountHolder: " Alex Example ",
+    bankName: " CIBC ",
+    institutionNumber: "010",
+    transitNumber: "12345",
+    accountNumber: "12345678",
+    type: "Chequing",
+    jointAccount: true,
+    initialBalance: "1250.00",
+  }));
+
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(JSON.parse(response.body), { account });
+  assert.equal(sqlQueries.length, 1);
+  assert.match(sqlQueries[0].text, /INSERT INTO "FINANCE"\."ACCOUNT"/);
+  assert.match(sqlQueries[0].text, /"ACCOUNT HOLDER"/);
+  assert.match(sqlQueries[0].text, /"BANK NAME"/);
+  assert.match(sqlQueries[0].text, /"JOINT ACCOUNT"/);
+  assert.match(sqlQueries[0].text, /"INITIAL BALANCE"/);
+  assert.ok(sqlQueries[0].values.includes("CIBC"));
+  assert.ok(sqlQueries[0].values.includes(true));
+});
+
+test("account creation validates required details before inserting", async () => {
+  sqlQueries = [];
+
+  const response = await handler(event({
+    action: "createAccount",
+    accountHolder: "",
+    bankName: "CIBC",
+    institutionNumber: "010",
+    accountNumber: "12345678",
+    type: "Chequing",
+    jointAccount: false,
+    initialBalance: "100.00",
+  }));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /accountHolder is required/);
+  assert.equal(sqlQueries.length, 0);
 });

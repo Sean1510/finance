@@ -92,10 +92,26 @@ h2 { margin: 0; font: 700 19px "Manrope", sans-serif; letter-spacing: -.45px; }
 .account-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .account-card { min-width: 0; padding: 15px 16px; border: 1px solid #e9ede9; border-radius: 9px; background: #fff; }
 .account-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 17px; }
-.bank-mark { display: grid; place-items: center; width: 31px; height: 31px; border-radius: 8px; background: #edf4ee; color: #4e805e; font-weight: 700; font-size: 13px; }
+.bank-logo { display: inline-grid; flex: 0 0 auto; place-items: center; width: 37px; height: 32px; border: 1px solid #edf0ed; border-radius: 7px; background: #fff; color: #3e6049; font: 800 11px "Manrope", sans-serif; letter-spacing: -.5px; }
+.bank-logo-cibc { border-color: #f2dddd; color: #c8102e; }
+.bank-logo-rbc { border-color: #dce8f0; color: #0051a5; }
+.bank-logo-td { border-color: #d7e9dd; background: #e5f3e9; color: #168744; }
+.bank-logo-bmo { border-color: #dce5f2; color: #1762a5; }
+.bank-logo-scotia { border-color: #f0dddd; color: #d3222a; font-size: 16px; }
+.bank-logo-national { border-color: #eddddd; color: #c52832; font-size: 16px; }
+.bank-logo-tangerine { border-color: #f3e1cf; background: #fff5e9; color: #e8751a; }
+.bank-logo-eq { border-color: #dce5ef; color: #304f75; }
+.bank-logo-simplii { border-color: #f1dede; color: #ca3337; font-size: 16px; }
+.bank-logo-desjardins { border-color: #deebe4; color: #20865d; font-size: 16px; }
+.bank-logo-generic { background: #f2f5f2; color: #6e8273; }
 .account-type { padding: 5px 8px; border-radius: 20px; background: #f5f6f5; color: #7e8982; font-size: 9px; }
-.account-card strong { display: block; overflow: hidden; margin-bottom: 5px; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.account-card > strong { display: block; overflow: hidden; margin-bottom: 5px; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .account-card p { overflow: hidden; margin: 0; color: #929d96; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.account-details { display: flex; justify-content: space-between; gap: 8px; margin-top: 13px; padding-top: 10px; border-top: 1px solid #f0f2f0; color: #89958d; font-size: 9px; }
+.account-details > span:last-child { display: flex; gap: 5px; }
+.account-details strong { color: #415a48; font-size: 9px; }
+.section-actions { display: flex; align-items: center; gap: 11px; }
+.add-account-button { height: 32px; padding: 0 10px; font-size: 9px; }
 .empty-accounts { grid-column: 1/-1; padding: 19px; border: 1px dashed #dfe6e0; border-radius: 9px; color: #8b9790; font-size: 11px; text-align: center; }
 .skeleton-card { height: 106px; border: 1px solid #edf0ed; border-radius: 9px; background: linear-gradient(100deg,#fff 30%,#f6f8f6 50%,#fff 70%); background-size: 200% 100%; animation: shimmer 1.3s infinite; }
 @keyframes shimmer { to { background-position-x: -200%; } }
@@ -113,6 +129,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .deposit-cell > span:last-child { display: grid; gap: 4px; }
 .deposit-cell strong { max-width: 170px; overflow: hidden; color: #36443b; font-size: 10px; text-overflow: ellipsis; }
 .deposit-cell small { color: #98a29b; font-size: 9px; }
+.bank-account-cell { display: inline-flex; align-items: center; gap: 7px; }
+.bank-account-cell .bank-logo { width: 30px; height: 25px; border-radius: 5px; font-size: 9px; }
 .money-cell { color: #35463b; font-weight: 600; }
 .rate-pill { padding: 4px 7px; border-radius: 5px; background: #f0f5f0; color: #4f7e5b; font-size: 9px; font-weight: 700; }
 .status-pill { display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; border-radius: 20px; background: #eef5ef; color: #568061; font-size: 8px; font-weight: 600; }
@@ -141,6 +159,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .form-field { display: grid; gap: 6px; min-width: 0; }
 .form-field > span { color: #66736a; font-size: 10px; font-weight: 600; }
 .form-field small { margin-left: 4px; color: #a1aaa4; font-weight: 400; }
+.checkbox-control { display: flex; align-items: center; gap: 7px; min-height: 39px; color: #7d8982; font-size: 10px; }
+.checkbox-control input { width: 15px; height: 15px; margin: 0; accent-color: var(--green); }
+.account-dialog-actions { margin-top: 18px; }
 .form-field > input, .input-prefix, .input-suffix { height: 39px; border: 1px solid #e2e8e3; border-radius: 7px; background: #fff; }
 .form-field > input { width: 100%; padding: 0 10px; color: #344239; font-size: 11px; }
 .input-prefix, .input-suffix { display: flex; align-items: center; overflow: hidden; }

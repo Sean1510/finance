@@ -11,6 +11,12 @@ A Netlify-hosted finance dashboard for viewing bank accounts, deposits, and with
 
 The app expects the case-sensitive `FINANCE` schema and the `ACCOUNT`, `DEPOSIT`, and `WITHDRAWL` tables shown in the provided schema screenshots. Set all three environment variables in the Netlify site settings when deploying. The dashboard and API require the configured password; a successful sign-in is kept in an HTTP-only session cookie for 12 hours.
 
+## Account details
+
+Before using account creation, run [`db/migrations/001_add_account_details.sql`](db/migrations/001_add_account_details.sql) in the Neon SQL Editor. It adds the account holder, bank name, joint-account flag, and initial balance fields. Existing accounts keep their current details; the new joint-account flag and initial balance default to `false` and `0`.
+
+Use **Add account** in the dashboard to create an account. Bank cards and deposit/withdrawal account labels display a bank logo-style mark based on the bank name (including common Canadian banks), rather than using the institution number as the bank identity.
+
 ## Renewing a deposit
 
 Choose an open deposit and enter its new rate, maturity date, principal, and projected maturity value. The form also allows an optional replacement certificate number; leaving it blank keeps the existing `GIC` value. The new deposit copies the other fields from the original. Its issue date and the linked `WITHDRAWL` transaction date are the original deposit's maturity date, and the withdrawal amount is always taken from the new deposit's principal.

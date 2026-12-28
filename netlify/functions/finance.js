@@ -30,6 +30,12 @@ function validAmount(value, { allowZero = false } = {}) {
   return Number.isFinite(amount) && (allowZero ? amount >= 0 : amount > 0);
 }
 
+function validBalance(value) {
+  return typeof value === "string" &&
+    /^-?\d{1,10}(?:\.\d{1,2})?$/.test(value) &&
+    Number.isFinite(Number(value));
+}
+
 function getDatabase() {
   if (!process.env.DATABASE_URL) {
     throw new Error("DATABASE_URL is not configured");
@@ -40,7 +46,16 @@ function getDatabase() {
 async function listFinance(sql) {
   const [accounts, deposits, withdrawals] = await Promise.all([
     sql`
-      SELECT id, "INSTITUTION NUMBER", "TRANSIT NUMBER", "ACCOUNT NUMBER", "TYPE"
+      SELECT
+        id,
+        "INSTITUTION NUMBER",
+        "BANK NAME",
+        "ACCOUNT HOLDER",
+        "JOINT ACCOUNT",
+        "INITIAL BALANCE",
+        "TRANSIT NUMBER",
+        "ACCOUNT NUMBER",
+        "TYPE"
       FROM "FINANCE"."ACCOUNT"
       ORDER BY id
     `,
@@ -48,6 +63,7 @@ async function listFinance(sql) {
       SELECT
         d.*,
         a."INSTITUTION NUMBER" AS institution_number,
+        a."BANK NAME" AS bank_name,
         a."ACCOUNT NUMBER" AS account_number,
         a."TYPE" AS account_type,
         EXISTS (
@@ -68,6 +84,7 @@ async function listFinance(sql) {
         d."GIC" AS certificate_number,
         d."GIC TYPE" AS certificate_type,
         a."INSTITUTION NUMBER" AS institution_number,
+        a."BANK NAME" AS bank_name,
         a."ACCOUNT NUMBER" AS account_number
       FROM "FINANCE"."WITHDRAWL" AS w
       LEFT JOIN "FINANCE"."DEPOSIT" AS d ON d.id = w."GIC"
@@ -77,6 +94,75 @@ async function listFinance(sql) {
   ]);
 
   return { accounts, deposits, withdrawals };
+}
+
+async function createAccount(sql, body) {
+  const fields = [
+    ["institutionNumber", "institutionNumber", 20],
+    ["transitNumber", "transitNumber", 20],
+    ["accountNumber", "accountNumber", 50],
+    ["type", "type", 50],
+    ["accountHolder", "accountHolder", 120],
+    ["bankName", "bankName", 120],
+  ];
+  const values = {};
+  for (const [key, label, maxLength] of fields) {
+    const value = body[key] === undefined || body[key] === null ? "" : body[key];
+    if (typeof value !== "string" || value.trim().length > maxLength) {
+      return respond(400, { error: `Enter a valid ${label} (up to ${maxLength} characters).` });
+    }
+    const trimmedValue = value.trim();
+    if (key !== "transitNumber" && !trimmedValue) {
+      return respond(400, { error: `${label} is required.` });
+    }
+    values[key] = trimmedValue || null;
+  }
+
+  if (typeof body.jointAccount !== "boolean") {
+    return respond(400, { error: "Choose whether this is a joint account." });
+  }
+  if (!validBalance(body.initialBalance)) {
+    return respond(400, { error: "Enter an initial balance with up to two decimal places." });
+  }
+
+  try {
+    const [account] = await sql`
+      INSERT INTO "FINANCE"."ACCOUNT" (
+        "INSTITUTION NUMBER",
+        "TRANSIT NUMBER",
+        "ACCOUNT NUMBER",
+        "TYPE",
+        "ACCOUNT HOLDER",
+        "BANK NAME",
+        "JOINT ACCOUNT",
+        "INITIAL BALANCE"
+      )
+      VALUES (
+        ${values.institutionNumber},
+        ${values.transitNumber},
+        ${values.accountNumber},
+        ${values.type},
+        ${values.accountHolder},
+        ${values.bankName},
+        ${body.jointAccount},
+        ${values.initialBalance}::numeric
+      )
+      RETURNING
+        id,
+        "INSTITUTION NUMBER",
+        "TRANSIT NUMBER",
+        "ACCOUNT NUMBER",
+        "TYPE",
+        "ACCOUNT HOLDER",
+        "BANK NAME",
+        "JOINT ACCOUNT",
+        "INITIAL BALANCE"
+    `;
+    return respond(201, { account });
+  } catch (error) {
+    console.error("Could not create account", error);
+    return respond(500, { error: "The account could not be saved. Please check the database connection and try again." });
+  }
 }
 
 async function renewDeposit(sql, body) {
@@ -214,6 +300,9 @@ exports.handler = async (event) => {
     }
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return respond(400, { error: "Request body must be a JSON object." });
+    }
+    if (body.action === "createAccount") {
+      return await createAccount(sql, body);
     }
     return await renewDeposit(sql, body);
   } catch (error) {
