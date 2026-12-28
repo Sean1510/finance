@@ -305,7 +305,7 @@ async function renewDeposit(sql, body) {
             source.id,
             source."MATURITY DATE",
             false,
-            new_deposit."PRINCIPAL VALUE",
+            source."PRINCIPAL VALUE",
             new_deposit."PRINCIPAL VALUE",
             'Automatic renewal'
           FROM source

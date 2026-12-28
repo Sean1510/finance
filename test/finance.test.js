@@ -85,6 +85,10 @@ test("renewal atomically inserts the new deposit and linked withdrawal", async (
   assert.match(renewalSql, /"PRINCIPAL WITHDRAWN"/);
   assert.match(renewalSql, /"TOTAL WITHDRAWN"/);
   assert.match(renewalSql, /"PARTIAL REDEEM INDICATOR"/);
+  assert.match(
+    renewalSql,
+    /source\.id,\s*source\."MATURITY DATE",\s*false,\s*source\."PRINCIPAL VALUE",\s*new_deposit\."PRINCIPAL VALUE",\s*'Automatic renewal'/
+  );
   assert.match(renewalSql, /new_deposit\."PRINCIPAL VALUE"/);
   assert.match(renewalSql, /source\."MATURITY DATE"/);
   assert.match(renewalSql, /NOT EXISTS/);
