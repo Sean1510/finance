@@ -132,20 +132,32 @@ test("finance overview reads the three schema tables and identifies renewed depo
   assert.match(sqlQueries[2].text, /"FINANCE"\."WITHDRAWL"/);
 });
 
-test("account creation inserts all account details and returns the new account", async () => {
-  const account = {
-    id: 12,
-    "BANK NAME": "CIBC",
-    "ACCOUNT HOLDER": "Alex Example",
-    "JOINT ACCOUNT": true,
-    "INITIAL BALANCE": "1250.00",
-  };
-  sqlResponse = [account];
+test("joint account creation inserts one record for each holder with shared account details", async () => {
+  const accounts = [
+    {
+      id: 12,
+      "BANK NAME": "CIBC",
+      "ACCOUNT HOLDER": "Alex Example",
+      "ACCOUNT NUMBER": "12345678",
+      "JOINT ACCOUNT": true,
+      "INITIAL BALANCE": "1250.00",
+    },
+    {
+      id: 13,
+      "BANK NAME": "CIBC",
+      "ACCOUNT HOLDER": "Sam Example",
+      "ACCOUNT NUMBER": "12345678",
+      "JOINT ACCOUNT": true,
+      "INITIAL BALANCE": "1250.00",
+    },
+  ];
+  sqlResponse = accounts;
   sqlQueries = [];
 
   const response = await handler(event({
     action: "createAccount",
     accountHolder: " Alex Example ",
+    otherAccountHolder: " Sam Example ",
     bankName: " CIBC ",
     institutionNumber: "010",
     transitNumber: "12345",
@@ -156,15 +168,59 @@ test("account creation inserts all account details and returns the new account",
   }));
 
   assert.equal(response.statusCode, 201);
-  assert.deepEqual(JSON.parse(response.body), { account });
+  assert.deepEqual(JSON.parse(response.body), { accounts });
   assert.equal(sqlQueries.length, 1);
   assert.match(sqlQueries[0].text, /INSERT INTO "FINANCE"\."ACCOUNT"/);
+  assert.match(sqlQueries[0].text, /UNION ALL/);
+  assert.match(sqlQueries[0].text, /FROM holders/);
   assert.match(sqlQueries[0].text, /"ACCOUNT HOLDER"/);
   assert.match(sqlQueries[0].text, /"BANK NAME"/);
   assert.match(sqlQueries[0].text, /"JOINT ACCOUNT"/);
   assert.match(sqlQueries[0].text, /"INITIAL BALANCE"/);
   assert.ok(sqlQueries[0].values.includes("CIBC"));
+  assert.ok(sqlQueries[0].values.includes("Alex Example"));
+  assert.ok(sqlQueries[0].values.includes("Sam Example"));
   assert.ok(sqlQueries[0].values.includes(true));
+});
+
+test("joint account creation requires a second holder name", async () => {
+  sqlQueries = [];
+
+  const response = await handler(event({
+    action: "createAccount",
+    accountHolder: "Alex Example",
+    bankName: "CIBC",
+    institutionNumber: "010",
+    accountNumber: "12345678",
+    type: "Chequing",
+    jointAccount: true,
+    initialBalance: "100.00",
+  }));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /other account holder's name/);
+  assert.equal(sqlQueries.length, 0);
+});
+
+test("non-joint account creation inserts only the primary holder", async () => {
+  const account = { id: 14, "ACCOUNT HOLDER": "Alex Example", "JOINT ACCOUNT": false };
+  sqlResponse = [account];
+  sqlQueries = [];
+
+  const response = await handler(event({
+    action: "createAccount",
+    accountHolder: "Alex Example",
+    bankName: "CIBC",
+    institutionNumber: "010",
+    accountNumber: "12345678",
+    type: "Chequing",
+    jointAccount: false,
+    initialBalance: "100.00",
+  }));
+
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(JSON.parse(response.body), { accounts: [account] });
+  assert.ok(sqlQueries[0].values.includes(false));
 });
 
 test("account creation validates required details before inserting", async () => {

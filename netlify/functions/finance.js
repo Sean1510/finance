@@ -124,9 +124,21 @@ async function createAccount(sql, body) {
   if (!validBalance(body.initialBalance)) {
     return respond(400, { error: "Enter an initial balance with up to two decimal places." });
   }
+  if (body.jointAccount &&
+      (typeof body.otherAccountHolder !== "string" ||
+       !body.otherAccountHolder.trim() ||
+       body.otherAccountHolder.trim().length > 120)) {
+    return respond(400, { error: "Enter the other account holder's name." });
+  }
 
   try {
-    const [account] = await sql`
+    const accounts = await sql`
+      WITH holders(name) AS (
+        SELECT ${values.accountHolder}::text
+        UNION ALL
+        SELECT ${body.otherAccountHolder?.trim() || ""}::text
+        WHERE ${body.jointAccount}::boolean
+      )
       INSERT INTO "FINANCE"."ACCOUNT" (
         "INSTITUTION NUMBER",
         "TRANSIT NUMBER",
@@ -137,16 +149,16 @@ async function createAccount(sql, body) {
         "JOINT ACCOUNT",
         "INITIAL BALANCE"
       )
-      VALUES (
+      SELECT
         ${values.institutionNumber},
         ${values.transitNumber},
         ${values.accountNumber},
         ${values.type},
-        ${values.accountHolder},
+        holders.name,
         ${values.bankName},
         ${body.jointAccount},
         ${values.initialBalance}::numeric
-      )
+      FROM holders
       RETURNING
         id,
         "INSTITUTION NUMBER",
@@ -158,7 +170,7 @@ async function createAccount(sql, body) {
         "JOINT ACCOUNT",
         "INITIAL BALANCE"
     `;
-    return respond(201, { account });
+    return respond(201, { accounts });
   } catch (error) {
     console.error("Could not create account", error);
     return respond(500, { error: "The account could not be saved. Please check the database connection and try again." });

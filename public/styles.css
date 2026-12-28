@@ -157,6 +157,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .dialog-heading .eyebrow { margin: 0 0 5px; }.dialog-heading h2 { font-size: 21px; }.dialog-copy { margin: 7px 0 0; color: #859189; font-size: 11px; line-height: 1.5; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px 12px; }
 .form-field { display: grid; gap: 6px; min-width: 0; }
+.joint-holder-field[hidden] { display: none; }
 .form-field > span { color: #66736a; font-size: 10px; font-weight: 600; }
 .form-field small { margin-left: 4px; color: #a1aaa4; font-weight: 400; }
 .checkbox-control { display: flex; align-items: center; gap: 7px; min-height: 39px; color: #7d8982; font-size: 10px; }

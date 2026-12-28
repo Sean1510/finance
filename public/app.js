@@ -27,6 +27,9 @@ const elements = {
 const loginScreen = document.querySelector("#login-screen");
 const loginForm = document.querySelector("#login-form");
 const loginError = document.querySelector("#login-error");
+const jointAccountCheckbox = elements.accountForm.elements.namedItem("jointAccount");
+const jointHolderField = document.querySelector("#joint-holder-field");
+const otherAccountHolderInput = elements.accountForm.elements.namedItem("otherAccountHolder");
 
 const moneyFormatter = new Intl.NumberFormat(undefined, {
   style: "currency",
@@ -48,6 +51,20 @@ function escapeHtml(value) {
     '"': "&quot;",
     "'": "&#39;",
   })[character]);
+}
+
+async function readApiResponse(response) {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    if (/^\s*</.test(text)) {
+      throw new Error(
+        `The finance API returned an HTML page (HTTP ${response.status}). Run or deploy this app through Netlify so its functions are available.`,
+      );
+    }
+    throw new Error(`The finance API returned an unreadable response (HTTP ${response.status}).`);
+  }
 }
 
 function amount(value) {
@@ -209,7 +226,7 @@ async function loadData() {
   elements.error.hidden = true;
   try {
     const response = await fetch(API_URL);
-    const data = await response.json();
+    const data = await readApiResponse(response);
     if (response.status === 401) {
       showLogin();
       return;
@@ -258,7 +275,7 @@ async function signIn(event) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ password: new FormData(loginForm).get("password") }),
     });
-    const result = await response.json();
+    const result = await readApiResponse(response);
     if (!response.ok) throw new Error(result.error || "Sign-in failed.");
     loginScreen.hidden = true;
     loginForm.reset();
@@ -335,7 +352,7 @@ async function submitRenewal(event) {
         projectedMaturityValue: form.get("projectedMaturityValue"),
       }),
     });
-    const result = await response.json();
+    const result = await readApiResponse(response);
     if (!response.ok) throw new Error(result.error || "The renewal could not be completed.");
     elements.dialog.close();
     showToast("Renewal saved. Deposit and withdrawal are recorded.");
@@ -352,8 +369,15 @@ async function submitRenewal(event) {
 function openAccountForm() {
   elements.accountForm.reset();
   elements.accountFormError.hidden = true;
+  updateJointAccountFields();
   elements.accountDialog.showModal();
   elements.accountForm.elements.namedItem("accountHolder").focus();
+}
+
+function updateJointAccountFields() {
+  const isJoint = jointAccountCheckbox.checked;
+  jointHolderField.hidden = !isJoint;
+  otherAccountHolderInput.required = isJoint;
 }
 
 async function submitAccount(event) {
@@ -371,6 +395,7 @@ async function submitAccount(event) {
       body: JSON.stringify({
         action: "createAccount",
         accountHolder: form.get("accountHolder"),
+        otherAccountHolder: form.get("otherAccountHolder"),
         bankName: form.get("bankName"),
         institutionNumber: form.get("institutionNumber"),
         transitNumber: form.get("transitNumber"),
@@ -380,10 +405,10 @@ async function submitAccount(event) {
         initialBalance: form.get("initialBalance"),
       }),
     });
-    const result = await response.json();
+    const result = await readApiResponse(response);
     if (!response.ok) throw new Error(result.error || "The account could not be saved.");
     elements.accountDialog.close();
-    showToast("Account added.");
+    showToast(result.accounts?.length === 2 ? "Both account holders were added." : "Account added.");
     await loadData();
   } catch (error) {
     elements.accountFormError.textContent = error.message;
@@ -410,6 +435,7 @@ elements.depositBody.addEventListener("click", (event) => {
 elements.form.addEventListener("submit", submitRenewal);
 document.querySelector("#add-account-button").addEventListener("click", openAccountForm);
 elements.accountForm.addEventListener("submit", submitAccount);
+jointAccountCheckbox.addEventListener("change", updateJointAccountFields);
 document.querySelector("#close-account-dialog").addEventListener("click", () => elements.accountDialog.close());
 document.querySelector("#cancel-account").addEventListener("click", () => elements.accountDialog.close());
 elements.accountDialog.addEventListener("click", (event) => {
