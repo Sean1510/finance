@@ -250,12 +250,12 @@ test("finance data endpoints reject requests without a signed session", async ()
   assert.equal(transactionQueries, null);
 });
 
-test("finance overview reads the three schema tables and identifies renewed deposits", async () => {
+test("finance overview reads accounts, deposits, withdrawals, and transactions", async () => {
   sqlQueries = [];
   const response = await handler(event(undefined, "GET"));
 
   assert.equal(response.statusCode, 200);
-  assert.equal(sqlQueries.length, 3);
+  assert.equal(sqlQueries.length, 4);
   assert.match(sqlQueries[0].text, /"FINANCE"\."ACCOUNT"/);
   assert.match(sqlQueries[0].text, /"BANK NAME"/);
   assert.match(sqlQueries[0].text, /"ACCOUNT HOLDER"/);
@@ -263,10 +263,16 @@ test("finance overview reads the three schema tables and identifies renewed depo
   assert.match(sqlQueries[0].text, /"INITIAL BALANCE"/);
   assert.match(sqlQueries[1].text, /"FINANCE"\."DEPOSIT"/);
   assert.match(sqlQueries[1].text, /"FINANCE"\."WITHDRAWL"/);
+  assert.match(sqlQueries[1].text, /account_holder/);
   assert.match(sqlQueries[1].text, /EXISTS/);
   assert.match(sqlQueries[2].text, /"FINANCE"\."WITHDRAWL"/);
+  assert.match(sqlQueries[2].text, /account_holder/);
   assert.match(sqlQueries[1].text, /has_partial_withdrawal/);
   assert.match(sqlQueries[2].text, /"TOTAL WITHDRAWN"/);
+  assert.match(sqlQueries[3].text, /"FINANCE"\."TRANSACTIONS"/);
+  assert.match(sqlQueries[3].text, /"ACCOUNT ID"/);
+  assert.match(sqlQueries[3].text, /"CATEGORY"/);
+  assert.deepEqual(JSON.parse(response.body).transactions, []);
 });
 
 test("joint account creation inserts one record for each holder with shared account details", async () => {

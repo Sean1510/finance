@@ -1,6 +1,6 @@
 # Finance
 
-A Netlify-hosted finance dashboard for viewing bank accounts, deposits, and withdrawals, with a deposit renewal workflow backed by Neon.
+A Netlify-hosted finance dashboard for viewing bank accounts, deposits, withdrawals, and transactions, with a deposit renewal workflow backed by Neon.
 
 ## Run locally
 
@@ -15,7 +15,9 @@ The app expects the case-sensitive `FINANCE` schema and the `ACCOUNT`, `DEPOSIT`
 
 Before using account creation, run [`db/migrations/001_add_account_details.sql`](db/migrations/001_add_account_details.sql) in the Neon SQL Editor. It adds the account holder, bank name, joint-account flag, and initial balance fields. Existing accounts keep their current details; the new joint-account flag and initial balance default to `false` and `0`.
 
-Use **Add account** in the dashboard to create an account. When **Joint account** is selected, enter the second holder's name; the app saves one account row per holder with the same bank, account numbers, type, joint flag, and initial balance in one database statement. Bank cards and deposit/withdrawal account labels display a bank logo-style mark based on the bank name (including common Canadian banks), rather than using the institution number as the bank identity.
+Use **Add account** in the dashboard to create an account. When **Joint account** is selected, enter the second holder's name; the app saves one account row per holder with the same bank, account numbers, type, joint flag, and initial balance in one database statement. Bank names display with a logo-style mark based on the bank name (including common Canadian banks), rather than using the institution number as the bank identity.
+
+The dashboard has Overview, Deposits, Withdrawals, and Transactions views. Each view is a sortable table with a filter control for every data column; bank and account-holder columns have dropdown filters.
 
 Use `npm run dev` or deploy through Netlify so the finance and authentication functions are available. If an API route returns an HTML page instead of JSON, the app reports the HTTP status and reminds you to use Netlify Functions rather than a static-only preview.
 

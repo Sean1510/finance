@@ -69,7 +69,7 @@ function getDatabase() {
 }
 
 async function listFinance(sql) {
-  const [accounts, deposits, withdrawals] = await Promise.all([
+  const [accounts, deposits, withdrawals, transactions] = await Promise.all([
     sql`
       SELECT
         id,
@@ -89,6 +89,7 @@ async function listFinance(sql) {
         d.*,
         a."INSTITUTION NUMBER" AS institution_number,
         a."BANK NAME" AS bank_name,
+        a."ACCOUNT HOLDER" AS account_holder,
         a."ACCOUNT NUMBER" AS account_number,
         a."TYPE" AS account_type,
         EXISTS (
@@ -127,15 +128,32 @@ async function listFinance(sql) {
         d."GIC TYPE" AS certificate_type,
         a."INSTITUTION NUMBER" AS institution_number,
         a."BANK NAME" AS bank_name,
+        a."ACCOUNT HOLDER" AS account_holder,
         a."ACCOUNT NUMBER" AS account_number
       FROM "FINANCE"."WITHDRAWL" AS w
       LEFT JOIN "FINANCE"."DEPOSIT" AS d ON d.id = w."GIC"
       LEFT JOIN "FINANCE"."ACCOUNT" AS a ON a.id = d."ACCOUNT ID"
       ORDER BY w."TRANSACTION DATE" DESC, w.id DESC
     `,
+    sql`
+      SELECT
+        t.id,
+        t."ACCOUNT ID",
+        t."TRANSACTION DATE",
+        t."AMOUNT",
+        t."DIRECTION",
+        t."CATEGORY",
+        a."BANK NAME" AS bank_name,
+        a."ACCOUNT HOLDER" AS account_holder,
+        a."ACCOUNT NUMBER" AS account_number,
+        a."TYPE" AS account_type
+      FROM "FINANCE"."TRANSACTIONS" AS t
+      JOIN "FINANCE"."ACCOUNT" AS a ON a.id = t."ACCOUNT ID"
+      ORDER BY t."TRANSACTION DATE" DESC, t.id DESC
+    `,
   ]);
 
-  return { accounts, deposits, withdrawals };
+  return { accounts, deposits, withdrawals, transactions };
 }
 
 async function createAccount(sql, body) {

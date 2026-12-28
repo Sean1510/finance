@@ -1,15 +1,20 @@
 const API_URL = "/.netlify/functions/finance";
 const AUTH_URL = "/.netlify/functions/auth";
-const state = { accounts: [], deposits: [], withdrawals: [], selectedDeposit: null, selectedWithdrawalDeposit: null };
+const state = { accounts: [], deposits: [], withdrawals: [], transactions: [], selectedDeposit: null, selectedWithdrawalDeposit: null };
 
 const elements = {
-  accountsList: document.querySelector("#accounts-list"),
+  accountsHead: document.querySelector("#accounts-head"),
+  accountsBody: document.querySelector("#accounts-body"),
   accountsMeta: document.querySelector("#accounts-meta"),
+  depositsHead: document.querySelector("#deposits-head"),
   depositBody: document.querySelector("#deposits-body"),
   depositMeta: document.querySelector("#deposit-meta"),
-  depositSearch: document.querySelector("#deposit-search"),
+  withdrawalsHead: document.querySelector("#withdrawals-head"),
   withdrawalBody: document.querySelector("#withdrawals-body"),
   withdrawalMeta: document.querySelector("#withdrawal-meta"),
+  transactionsHead: document.querySelector("#transactions-head"),
+  transactionsBody: document.querySelector("#transactions-body"),
+  transactionMeta: document.querySelector("#transaction-meta"),
   totalPrincipal: document.querySelector("#total-principal"),
   openDepositCount: document.querySelector("#open-deposit-count"),
   accountCount: document.querySelector("#account-count"),
@@ -129,28 +134,6 @@ function openDeposits() {
     !deposit.has_withdrawal && !deposit.has_partial_withdrawal);
 }
 
-function renderAccounts() {
-  elements.accountsMeta.textContent = `${state.accounts.length} ${state.accounts.length === 1 ? "account" : "accounts"}`;
-  if (!state.accounts.length) {
-    elements.accountsList.innerHTML = '<div class="empty-accounts">No bank accounts found.</div>';
-    return;
-  }
-  elements.accountsList.innerHTML = state.accounts.map((account) => `
-    <article class="account-card">
-      <div class="account-top">
-        ${bankLogo(account["BANK NAME"])}
-        <span class="account-type">${escapeHtml(account.TYPE || "Account")}</span>
-      </div>
-      <strong>${escapeHtml(account["BANK NAME"] || "Financial institution")}</strong>
-      <p>${escapeHtml(account["ACCOUNT HOLDER"] || "Account holder unavailable")}${account["JOINT ACCOUNT"] ? " · Joint" : ""}</p>
-      <div class="account-details">
-        <span>•• ${escapeHtml(String(account["ACCOUNT NUMBER"] || "—").slice(-4))}</span>
-        <span>Initial balance <strong>${amount(account["INITIAL BALANCE"])}</strong></span>
-      </div>
-    </article>
-  `).join("");
-}
-
 function renderMetrics() {
   const open = openDeposits();
   const principal = open.reduce((sum, deposit) => sum + (Number(deposit["PRINCIPAL VALUE"]) || 0), 0);
@@ -170,63 +153,238 @@ function renderMetrics() {
   }
 }
 
-function renderDeposits() {
-  const query = elements.depositSearch.value.trim().toLowerCase();
-  const filtered = state.deposits.filter((deposit) => {
-    const searchable = [
-      deposit.GIC, deposit["GIC TYPE"], deposit.institution_number,
-      deposit.account_number, deposit["ACCOUNT ID"],
-    ].join(" ").toLowerCase();
-    return searchable.includes(query);
-  });
-  elements.depositMeta.textContent = `${filtered.length} ${filtered.length === 1 ? "deposit" : "deposits"}`;
-  if (!filtered.length) {
-    elements.depositBody.innerHTML = `<tr><td colspan="8" class="empty-cell">${state.deposits.length ? "No deposits match your search." : "No deposits found."}</td></tr>`;
-    return;
-  }
-  elements.depositBody.innerHTML = filtered.map((deposit) => {
-    const closed = Boolean(deposit.has_withdrawal);
-    const partiallyWithdrawn = Boolean(deposit.has_partial_withdrawal);
-    const eligible = !closed && !partiallyWithdrawn && Boolean(deposit["MATURITY DATE"]);
-    const label = deposit["GIC TYPE"] || "Deposit";
-    const status = closed
-      ? (deposit.has_automatic_renewal ? "Renewed" : "Withdrawn")
-      : partiallyWithdrawn ? "Partially withdrawn" : "Open";
-    return `
-      <tr>
-        <td><div class="deposit-cell"><span class="deposit-symbol" aria-hidden="true">▤</span><span><strong>${escapeHtml(label)}</strong><small>GIC ${escapeHtml(deposit.GIC || "—")} · #${escapeHtml(deposit.id)}</small></span></div></td>
-        <td><span class="bank-account-cell">${bankLogo(deposit.bank_name)}<span>${escapeHtml(accountLabel(deposit))}</span></span></td>
-        <td class="money-cell">${amount(deposit["PRINCIPAL VALUE"])}</td>
-        <td><span class="rate-pill">${escapeHtml(deposit["INTEREST RATE"] ?? "—")}%</span></td>
-        <td>${dateText(deposit["MATURITY DATE"])}</td>
-        <td class="money-cell">${amount(deposit["PROJECTED MATURITY VALUE"])}</td>
-        <td><span class="status-pill ${closed || partiallyWithdrawn ? "closed" : ""}">${status}</span></td>
-        <td><div class="deposit-actions">
-          <button class="renew-button" type="button" data-renew-id="${escapeHtml(deposit.id)}" ${eligible ? "" : "disabled"}>${closed ? status : partiallyWithdrawn ? status : eligible ? "Renew" : "No maturity date"}</button>
-          <button class="withdraw-button" type="button" data-withdraw-id="${escapeHtml(deposit.id)}" ${closed || partiallyWithdrawn ? "disabled" : ""}>${closed ? "Closed" : partiallyWithdrawn ? "Partial recorded" : "Withdraw"}</button>
-        </div></td>
-      </tr>
-    `;
-  }).join("");
+function bankCell(bankName) {
+  const label = bankName || "Unknown bank";
+  return `<span class="bank-account-cell">${bankLogo(label)}<span>${escapeHtml(label)}</span></span>`;
 }
 
-function renderWithdrawals() {
-  elements.withdrawalMeta.textContent = `${state.withdrawals.length} ${state.withdrawals.length === 1 ? "transaction" : "transactions"}`;
-  if (!state.withdrawals.length) {
-    elements.withdrawalBody.innerHTML = '<tr><td colspan="7" class="empty-cell">No withdrawals recorded yet.</td></tr>';
+function maskedAccountNumber(value) {
+  const accountNumber = String(value || "");
+  return accountNumber ? `•• ${accountNumber.slice(-4)}` : "—";
+}
+
+function depositStatus(deposit) {
+  if (deposit.has_withdrawal) {
+    return deposit.has_automatic_renewal ? "Renewed" : "Withdrawn";
+  }
+  return deposit.has_partial_withdrawal ? "Partially withdrawn" : "Open";
+}
+
+const tableConfigs = {
+  accounts: {
+    head: elements.accountsHead,
+    body: elements.accountsBody,
+    meta: elements.accountsMeta,
+    label: "accounts",
+    emptyMessage: "No bank accounts found.",
+    getRows: () => state.accounts,
+    sort: { key: "bank", direction: "asc" },
+    columns: [
+      { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row["BANK NAME"], render: (row) => bankCell(row["BANK NAME"]) },
+      { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row["ACCOUNT HOLDER"] },
+      { key: "type", label: "TYPE", value: (row) => row.TYPE },
+      { key: "accountNumber", label: "ACCOUNT NUMBER", value: (row) => row["ACCOUNT NUMBER"], render: (row) => maskedAccountNumber(row["ACCOUNT NUMBER"]) },
+      { key: "institutionNumber", label: "INSTITUTION #", value: (row) => row["INSTITUTION NUMBER"] },
+      { key: "transitNumber", label: "TRANSIT #", value: (row) => row["TRANSIT NUMBER"] },
+      { key: "joint", label: "JOINT", filterType: "select", filterLabel: "All", value: (row) => row["JOINT ACCOUNT"] ? "Yes" : "No" },
+      { key: "initialBalance", label: "INITIAL BALANCE", sortType: "number", value: (row) => row["INITIAL BALANCE"], render: (row) => amount(row["INITIAL BALANCE"]) },
+    ],
+  },
+  deposits: {
+    head: elements.depositsHead,
+    body: elements.depositBody,
+    meta: elements.depositMeta,
+    label: "deposits",
+    emptyMessage: "No deposits found.",
+    getRows: () => state.deposits,
+    sort: { key: "maturity", direction: "asc" },
+    columns: [
+      { key: "deposit", label: "DEPOSIT", value: (row) => `${row["GIC TYPE"] || "Deposit"} ${row.GIC || ""} ${row.id}`, render: (row) => `<div class="deposit-cell"><span class="deposit-symbol" aria-hidden="true">▤</span><span><strong>${escapeHtml(row["GIC TYPE"] || "Deposit")}</strong><small>GIC ${escapeHtml(row.GIC || "—")} · #${escapeHtml(row.id)}</small></span></div>` },
+      { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
+      { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
+      { key: "accountNumber", label: "ACCOUNT NUMBER", value: (row) => row.account_number, render: (row) => maskedAccountNumber(row.account_number) },
+      { key: "principal", label: "PRINCIPAL", sortType: "number", value: (row) => row["PRINCIPAL VALUE"], render: (row) => amount(row["PRINCIPAL VALUE"]) },
+      { key: "rate", label: "RATE", sortType: "number", value: (row) => row["INTEREST RATE"], render: (row) => `<span class="rate-pill">${escapeHtml(row["INTEREST RATE"] ?? "—")}%</span>` },
+      { key: "maturity", label: "MATURITY", sortType: "date", value: (row) => row["MATURITY DATE"], render: (row) => dateText(row["MATURITY DATE"]) },
+      { key: "projected", label: "PROJECTED VALUE", sortType: "number", value: (row) => row["PROJECTED MATURITY VALUE"], render: (row) => amount(row["PROJECTED MATURITY VALUE"]) },
+      { key: "status", label: "STATUS", filterType: "select", filterLabel: "All statuses", value: depositStatus, render: (row) => `<span class="status-pill ${row.has_withdrawal || row.has_partial_withdrawal ? "closed" : ""}">${escapeHtml(depositStatus(row))}</span>` },
+      { key: "actions", label: "ACTIONS", sortable: false, filterable: false, value: () => "", render: (row) => {
+        const closed = Boolean(row.has_withdrawal);
+        const partiallyWithdrawn = Boolean(row.has_partial_withdrawal);
+        const eligible = !closed && !partiallyWithdrawn && Boolean(row["MATURITY DATE"]);
+        const status = depositStatus(row);
+        return `<div class="deposit-actions">
+          <button class="renew-button" type="button" data-renew-id="${escapeHtml(row.id)}" ${eligible ? "" : "disabled"}>${closed || partiallyWithdrawn ? status : eligible ? "Renew" : "No maturity date"}</button>
+          <button class="withdraw-button" type="button" data-withdraw-id="${escapeHtml(row.id)}" ${closed || partiallyWithdrawn ? "disabled" : ""}>${closed ? "Closed" : partiallyWithdrawn ? "Partial recorded" : "Withdraw"}</button>
+        </div>`;
+      } },
+    ],
+  },
+  withdrawals: {
+    head: elements.withdrawalsHead,
+    body: elements.withdrawalBody,
+    meta: elements.withdrawalMeta,
+    label: "withdrawals",
+    emptyMessage: "No withdrawals found.",
+    getRows: () => state.withdrawals,
+    sort: { key: "date", direction: "desc" },
+    columns: [
+      { key: "deposit", label: "DEPOSIT", value: (row) => `${row.certificate_type || "Deposit"} ${row.certificate_number || ""} ${row.GIC}`, render: (row) => `<span class="withdrawal-label">${escapeHtml(row.certificate_type || "Deposit withdrawal")}</span><br><small>GIC ${escapeHtml(row.certificate_number || "—")} · #${escapeHtml(row.GIC)}</small>` },
+      { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
+      { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
+      { key: "date", label: "DATE", sortType: "date", value: (row) => row["TRANSACTION DATE"], render: (row) => dateText(row["TRANSACTION DATE"]) },
+      { key: "partial", label: "PARTIAL", filterType: "select", filterLabel: "All", value: (row) => row["PARTIAL REDEEM INDICATOR"] ? "Yes" : "No", render: (row) => `<span class="status-pill ${row["PARTIAL REDEEM INDICATOR"] ? "" : "closed"}">${row["PARTIAL REDEEM INDICATOR"] ? "Yes" : "No"}</span>` },
+      { key: "principal", label: "PRINCIPAL WITHDRAWN", sortType: "number", value: (row) => row["PRINCIPAL WITHDRAWN"], render: (row) => amount(row["PRINCIPAL WITHDRAWN"]) },
+      { key: "total", label: "TOTAL WITHDRAWN", sortType: "number", value: (row) => row["TOTAL WITHDRAWN"], render: (row) => amount(row["TOTAL WITHDRAWN"]) },
+      { key: "plan", label: "PLAN", value: (row) => row["WITHDRAWAL PLAN"] },
+    ],
+  },
+  transactions: {
+    head: elements.transactionsHead,
+    body: elements.transactionsBody,
+    meta: elements.transactionMeta,
+    label: "transactions",
+    emptyMessage: "No transactions found.",
+    getRows: () => state.transactions,
+    sort: { key: "date", direction: "desc" },
+    columns: [
+      { key: "id", label: "ID", sortType: "number", value: (row) => row.id },
+      { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
+      { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
+      { key: "accountType", label: "ACCOUNT TYPE", value: (row) => row.account_type },
+      { key: "accountNumber", label: "ACCOUNT NUMBER", value: (row) => row.account_number, render: (row) => maskedAccountNumber(row.account_number) },
+      { key: "date", label: "DATE", sortType: "date", value: (row) => row["TRANSACTION DATE"], render: (row) => dateText(row["TRANSACTION DATE"]) },
+      { key: "amount", label: "AMOUNT", sortType: "number", value: (row) => row.AMOUNT, render: (row) => amount(row.AMOUNT) },
+      { key: "direction", label: "INCOME / OUTCOME", filterType: "select", filterLabel: "All", value: (row) => row.DIRECTION },
+      { key: "category", label: "CATEGORY", value: (row) => row.CATEGORY },
+    ],
+  },
+};
+
+function initializeTable(config) {
+  const headingRow = document.createElement("tr");
+  const filterRow = document.createElement("tr");
+  filterRow.className = "column-filter-row";
+
+  config.columns.forEach((column) => {
+    const heading = document.createElement("th");
+    heading.scope = "col";
+    if (column.sortable === false) {
+      heading.textContent = column.label;
+    } else {
+      const sortButton = document.createElement("button");
+      sortButton.type = "button";
+      sortButton.className = "sort-button";
+      sortButton.dataset.sortKey = column.key;
+      sortButton.setAttribute("aria-label", `Sort by ${column.label.toLowerCase()}`);
+      sortButton.innerHTML = `${escapeHtml(column.label)} <span class="sort-indicator" aria-hidden="true">↕</span>`;
+      heading.append(sortButton);
+    }
+    headingRow.append(heading);
+
+    const filterHeading = document.createElement("th");
+    if (column.filterable === false) {
+      filterHeading.className = "filter-empty-cell";
+    } else if (column.filterType === "select") {
+      const select = document.createElement("select");
+      select.dataset.filterKey = column.key;
+      select.setAttribute("aria-label", `Filter ${column.label.toLowerCase()}`);
+      filterHeading.append(select);
+    } else {
+      const input = document.createElement("input");
+      input.type = "search";
+      input.dataset.filterKey = column.key;
+      input.placeholder = "Filter";
+      input.setAttribute("aria-label", `Filter ${column.label.toLowerCase()}`);
+      filterHeading.append(input);
+    }
+    filterRow.append(filterHeading);
+  });
+
+  config.head.replaceChildren(headingRow, filterRow);
+  config.head.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-sort-key]");
+    if (!button) return;
+    const key = button.dataset.sortKey;
+    config.sort = {
+      key,
+      direction: config.sort.key === key && config.sort.direction === "asc" ? "desc" : "asc",
+    };
+    renderTable(config);
+  });
+  config.head.addEventListener("input", (event) => {
+    if (event.target.matches("[data-filter-key]")) renderTable(config);
+  });
+  config.head.addEventListener("change", (event) => {
+    if (event.target.matches("[data-filter-key]")) renderTable(config);
+  });
+}
+
+function updateTableFilterOptions(config) {
+  const rows = config.getRows();
+  config.columns.forEach((column) => {
+    if (column.filterType !== "select") return;
+    const select = config.head.querySelector(`[data-filter-key="${column.key}"]`);
+    const previous = select.value;
+    const values = [...new Set(rows
+      .map((row) => column.value(row))
+      .filter((value) => value !== null && value !== undefined && String(value) !== "")
+      .map(String))]
+      .sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" }));
+    select.replaceChildren(new Option(column.filterLabel || "All", ""));
+    values.forEach((value) => select.add(new Option(value, value)));
+    if (values.includes(previous)) select.value = previous;
+  });
+}
+
+function sortValueCompare(left, right, sortType) {
+  if (left === null || left === undefined || left === "") return right === null || right === undefined || right === "" ? 0 : 1;
+  if (right === null || right === undefined || right === "") return -1;
+  if (sortType === "number") return Number(left) - Number(right);
+  const leftText = String(sortType === "date" ? String(left).slice(0, 10) : left);
+  const rightText = String(sortType === "date" ? String(right).slice(0, 10) : right);
+  return leftText.localeCompare(rightText, undefined, { numeric: true, sensitivity: "base" });
+}
+
+function renderTable(config) {
+  const rows = config.getRows();
+  const controls = [...config.head.querySelectorAll("[data-filter-key]")];
+  const filtered = rows.filter((row) => controls.every((control) => {
+    const column = config.columns.find((entry) => entry.key === control.dataset.filterKey);
+    const value = column.value(row);
+    if (control.tagName === "SELECT") {
+      return !control.value || String(value ?? "") === control.value;
+    }
+    return !control.value.trim() || String(value ?? "").toLowerCase().includes(control.value.trim().toLowerCase());
+  }));
+  const sortColumn = config.columns.find((column) => column.key === config.sort.key);
+  const sorted = [...filtered].sort((left, right) =>
+    sortValueCompare(sortColumn.value(left), sortColumn.value(right), sortColumn.sortType) *
+    (config.sort.direction === "asc" ? 1 : -1),
+  );
+
+  config.columns.forEach((column) => {
+    const button = config.head.querySelector(`[data-sort-key="${column.key}"]`);
+    if (!button) return;
+    const active = config.sort.key === column.key;
+    button.querySelector(".sort-indicator").textContent = active
+      ? config.sort.direction === "asc" ? "↑" : "↓"
+      : "↕";
+    button.closest("th").setAttribute("aria-sort", active
+      ? config.sort.direction === "asc" ? "ascending" : "descending"
+      : "none");
+  });
+
+  const count = `${filtered.length} ${filtered.length === 1 ? config.label.slice(0, -1) : config.label}`;
+  config.meta.textContent = filtered.length === rows.length ? count : `${count} of ${rows.length}`;
+  if (!sorted.length) {
+    config.body.innerHTML = `<tr><td colspan="${config.columns.length}" class="empty-cell">${rows.length ? "No results match the filters." : config.emptyMessage}</td></tr>`;
     return;
   }
-  elements.withdrawalBody.innerHTML = state.withdrawals.slice(0, 8).map((withdrawal) => `
-    <tr>
-      <td><span class="withdrawal-label">${escapeHtml(withdrawal.certificate_type || "Deposit withdrawal")}</span><br><small>GIC ${escapeHtml(withdrawal.certificate_number || "—")} · #${escapeHtml(withdrawal.GIC)}</small></td>
-      <td><span class="bank-account-cell">${bankLogo(withdrawal.bank_name)}<span>${escapeHtml(accountLabel(withdrawal))}</span></span></td>
-      <td class="withdrawal-date">${dateText(withdrawal["TRANSACTION DATE"])}</td>
-      <td><span class="status-pill ${withdrawal["PARTIAL REDEEM INDICATOR"] ? "" : "closed"}">${withdrawal["PARTIAL REDEEM INDICATOR"] ? "Yes" : "No"}</span></td>
-      <td class="money-cell">${amount(withdrawal["PRINCIPAL WITHDRAWN"])}</td>
-      <td class="withdrawal-amount">${amount(withdrawal["TOTAL WITHDRAWN"])}</td>
-      <td>${escapeHtml(withdrawal["WITHDRAWAL PLAN"] || "—")}</td>
-    </tr>
-  `).join("");
+  config.body.innerHTML = sorted.map((row) => `<tr>${config.columns.map((column) => {
+    const value = column.render ? column.render(row) : escapeHtml(column.value(row) ?? "—");
+    return `<td>${value}</td>`;
+  }).join("")}</tr>`).join("");
 }
 
 function renderRates() {
@@ -236,10 +394,8 @@ function renderRates() {
 }
 
 function render() {
-  renderAccounts();
   renderMetrics();
-  renderDeposits();
-  renderWithdrawals();
+  Object.values(tableConfigs).forEach(renderTable);
   renderRates();
 }
 
@@ -258,13 +414,16 @@ async function loadData() {
     state.accounts = data.accounts;
     state.deposits = data.deposits;
     state.withdrawals = data.withdrawals;
+    state.transactions = data.transactions;
+    Object.values(tableConfigs).forEach(updateTableFilterOptions);
     render();
   } catch (error) {
     elements.error.textContent = `${error.message} Make sure the app is running with Netlify Dev and DATABASE_URL is set.`;
     elements.error.hidden = false;
-    elements.accountsList.innerHTML = '<div class="empty-accounts">Account data is unavailable.</div>';
-    elements.depositBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Deposit data is unavailable.</td></tr>';
-    elements.withdrawalBody.innerHTML = '<tr><td colspan="7" class="empty-cell">Withdrawal data is unavailable.</td></tr>';
+    elements.accountsBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Account data is unavailable.</td></tr>';
+    elements.depositBody.innerHTML = '<tr><td colspan="10" class="empty-cell">Deposit data is unavailable.</td></tr>';
+    elements.withdrawalBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Withdrawal data is unavailable.</td></tr>';
+    elements.transactionsBody.innerHTML = '<tr><td colspan="9" class="empty-cell">Transaction data is unavailable.</td></tr>';
     elements.totalPrincipal.textContent = "—";
     elements.openDepositCount.textContent = "Data unavailable";
     elements.accountCount.textContent = "—";
@@ -278,9 +437,11 @@ function showLogin() {
   state.accounts = [];
   state.deposits = [];
   state.withdrawals = [];
+  state.transactions = [];
   elements.error.hidden = true;
   loginError.hidden = true;
   loginForm.reset();
+  Object.values(tableConfigs).forEach(updateTableFilterOptions);
   loginScreen.hidden = false;
   render();
 }
@@ -607,10 +768,34 @@ async function submitAccount(event) {
 document.querySelector("#today-label").textContent = new Intl.DateTimeFormat(undefined, {
   weekday: "short", month: "short", day: "numeric",
 }).format(new Date());
+const categoryTitles = {
+  overview: "Overview",
+  deposits: "Deposits",
+  withdrawals: "Withdrawals",
+  transactions: "Transactions",
+};
+
+function showCategory(category) {
+  const activeCategory = categoryTitles[category] ? category : "overview";
+  document.querySelectorAll("[data-category-page]").forEach((page) => {
+    page.hidden = page.dataset.categoryPage !== activeCategory;
+  });
+  document.querySelectorAll(".nav-link[data-category]").forEach((link) => {
+    const active = link.dataset.category === activeCategory;
+    link.classList.toggle("active", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  document.querySelector("#current-category").textContent = categoryTitles[activeCategory];
+  document.title = `Finance — ${categoryTitles[activeCategory]}`;
+}
+
+Object.values(tableConfigs).forEach(initializeTable);
+showCategory(window.location.hash.slice(1));
+window.addEventListener("hashchange", () => showCategory(window.location.hash.slice(1)));
 document.querySelector("#refresh-button").addEventListener("click", loadData);
 loginForm.addEventListener("submit", signIn);
 document.querySelector("#logout-button").addEventListener("click", lockDashboard);
-elements.depositSearch.addEventListener("input", renderDeposits);
 elements.depositBody.addEventListener("click", (event) => {
   const button = event.target.closest("[data-renew-id]");
   const withdrawButton = event.target.closest("[data-withdraw-id]");
@@ -644,11 +829,8 @@ document.querySelector("#cancel-renewal").addEventListener("click", () => elemen
 elements.dialog.addEventListener("click", (event) => {
   if (event.target === elements.dialog) elements.dialog.close();
 });
-document.querySelectorAll(".nav-link").forEach((link) => {
-  link.addEventListener("click", () => {
-    document.querySelectorAll(".nav-link").forEach((item) => item.classList.remove("active"));
-    link.classList.add("active");
-  });
+document.querySelectorAll(".nav-link[data-category]").forEach((link) => {
+  link.addEventListener("click", () => showCategory(link.dataset.category));
 });
 
 loadData();

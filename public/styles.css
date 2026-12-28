@@ -85,6 +85,7 @@ h1 span { color: #548366; }
 .muted-footer { color: #929b95; }.status-dot { width: 6px; height: 6px; border-radius: 50%; background: #65a478; }
 
 .content-section { margin: 0 0 34px; scroll-margin-top: 25px; }
+.category-page[hidden] { display: none !important; }
 .section-heading { display: flex; align-items: end; justify-content: space-between; margin-bottom: 14px; }
 .section-heading .eyebrow { margin: 0 0 5px; }
 h2 { margin: 0; font: 700 19px "Manrope", sans-serif; letter-spacing: -.45px; }
@@ -123,6 +124,17 @@ h2 { margin: 0; font: 700 19px "Manrope", sans-serif; letter-spacing: -.45px; }
 .table-frame { overflow-x: auto; border: 1px solid #e9ede9; border-radius: 9px; background: #fff; }
 table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
 th { height: 39px; padding: 0 13px; border-bottom: 1px solid #edf0ed; color: #97a199; font-size: 8px; font-weight: 700; letter-spacing: .6px; }
+.filterable-table { min-width: 1040px; }
+.accounts-table { min-width: 880px; }
+.deposits-table { min-width: 1320px; }
+.transactions-table { min-width: 1180px; }
+.sort-button { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; }
+.sort-button:hover { color: #4f7e5b; }
+.sort-indicator { color: #9eaaa1; font-size: 10px; }
+.column-filter-row th { height: 34px; padding: 4px 7px; background: #fafbfa; }
+.column-filter-row input, .column-filter-row select { width: 100%; min-width: 78px; height: 25px; padding: 0 6px; border: 1px solid #e8ede8; border-radius: 5px; background: #fff; color: #546159; font: 9px "DM Sans", sans-serif; }
+.column-filter-row input::placeholder { color: #aab2ac; }
+.column-filter-row .filter-empty-cell { background: #fafbfa; }
 td { height: 56px; padding: 7px 13px; border-bottom: 1px solid #f0f2f0; color: #546159; font-size: 10px; }
 tbody tr:last-child td { border-bottom: 0; }
 .deposit-cell { display: flex; align-items: center; gap: 9px; min-width: 174px; }

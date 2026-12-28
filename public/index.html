@@ -20,9 +20,10 @@
         </a>
         <div class="side-label">WORKSPACE</div>
         <nav class="navigation">
-          <a class="nav-link active" href="#overview"><span class="nav-icon">◫</span> Overview</a>
-          <a class="nav-link" href="#deposits"><span class="nav-icon">▤</span> Deposits</a>
-          <a class="nav-link" href="#withdrawals"><span class="nav-icon">↗</span> Withdrawals</a>
+          <a class="nav-link active" href="#overview" data-category="overview" aria-current="page"><span class="nav-icon">◫</span> Overview</a>
+          <a class="nav-link" href="#deposits" data-category="deposits"><span class="nav-icon">▤</span> Deposits</a>
+          <a class="nav-link" href="#withdrawals" data-category="withdrawals"><span class="nav-icon">↗</span> Withdrawals</a>
+          <a class="nav-link" href="#transactions" data-category="transactions"><span class="nav-icon">⇄</span> Transactions</a>
         </nav>
         <div class="sidebar-bottom">
           <div class="help-card">
@@ -40,7 +41,7 @@
 
       <main class="main-content">
         <header class="topbar">
-          <div class="breadcrumb">Workspace <span>/</span> Overview</div>
+          <div class="breadcrumb">Workspace <span>/</span> <span id="current-category">Overview</span></div>
           <div class="topbar-actions">
             <span class="today-label" id="today-label"></span>
             <button class="icon-button" id="refresh-button" type="button" aria-label="Refresh data" title="Refresh data">↻</button>
@@ -51,7 +52,7 @@
 
         <div class="page-wrap">
           <div id="page-error" class="notice error-notice" role="alert" hidden></div>
-          <section class="welcome-row" id="overview">
+          <section class="welcome-row category-page" id="overview" data-category-page="overview">
             <div>
               <p class="eyebrow">YOUR FINANCIAL SNAPSHOT</p>
               <h1>A clearer view of<br><span>your money.</span></h1>
@@ -65,7 +66,7 @@
             </div>
           </section>
 
-          <section class="metrics" aria-label="Account summary">
+          <section class="metrics category-page" aria-label="Account summary" data-category-page="overview">
             <article class="metric-card principal-card">
               <div class="metric-top"><span>OPEN DEPOSIT PRINCIPAL</span><span class="metric-icon green-icon">↗</span></div>
               <strong id="total-principal" class="metric-value">—</strong>
@@ -83,7 +84,7 @@
             </article>
           </section>
 
-          <section class="content-section accounts-section" aria-labelledby="accounts-title">
+          <section class="content-section accounts-section category-page" aria-labelledby="accounts-title" data-category-page="overview">
             <div class="section-heading">
               <div><p class="eyebrow">YOUR BANKING</p><h2 id="accounts-title">Accounts</h2></div>
               <div class="section-actions">
@@ -91,41 +92,56 @@
                 <button class="button-primary add-account-button" id="add-account-button" type="button">+ Add account</button>
               </div>
             </div>
-            <div id="accounts-list" class="account-grid">
-              <div class="skeleton-card"></div><div class="skeleton-card"></div>
-            </div>
-          </section>
-
-          <section class="content-section deposits-section" id="deposits" aria-labelledby="deposits-title">
-            <div class="section-heading">
-              <div><p class="eyebrow">GROWING YOUR MONEY</p><h2 id="deposits-title">Deposits</h2></div>
-              <div class="table-tools">
-                <label class="search-box"><span aria-hidden="true">⌕</span><input id="deposit-search" type="search" placeholder="Search deposits" aria-label="Search deposits"></label>
-                <span class="section-meta" id="deposit-meta"></span>
-              </div>
-            </div>
             <div class="table-frame">
-              <table>
-                <thead>
-                  <tr><th>DEPOSIT</th><th>ACCOUNT</th><th>PRINCIPAL</th><th>RATE</th><th>MATURITY</th><th>PROJECTED VALUE</th><th>STATUS</th><th>ACTIONS</th></tr>
-                </thead>
-                <tbody id="deposits-body">
-                  <tr><td colspan="8" class="loading-cell">Loading your deposits…</td></tr>
+              <table class="filterable-table accounts-table">
+                <thead id="accounts-head"></thead>
+                <tbody id="accounts-body">
+                  <tr><td colspan="8" class="loading-cell">Loading your accounts…</td></tr>
                 </tbody>
               </table>
             </div>
           </section>
 
-          <section class="content-section withdrawals-section" id="withdrawals" aria-labelledby="withdrawals-title">
+          <section class="content-section deposits-section category-page" id="deposits" aria-labelledby="deposits-title" data-category-page="deposits" hidden>
             <div class="section-heading">
-              <div><p class="eyebrow">MONEY MOVING OUT</p><h2 id="withdrawals-title">Recent withdrawals</h2></div>
+              <div><p class="eyebrow">GROWING YOUR MONEY</p><h2 id="deposits-title">Deposits</h2></div>
+              <span class="section-meta" id="deposit-meta"></span>
+            </div>
+            <div class="table-frame">
+              <table class="filterable-table deposits-table">
+                <thead id="deposits-head"></thead>
+                <tbody id="deposits-body">
+                  <tr><td colspan="10" class="loading-cell">Loading your deposits…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="content-section withdrawals-section category-page" id="withdrawals" aria-labelledby="withdrawals-title" data-category-page="withdrawals" hidden>
+            <div class="section-heading">
+              <div><p class="eyebrow">MONEY MOVING OUT</p><h2 id="withdrawals-title">Withdrawals</h2></div>
               <span class="section-meta" id="withdrawal-meta"></span>
             </div>
             <div class="table-frame">
-              <table class="withdrawal-table">
-                <thead><tr><th>DEPOSIT</th><th>ACCOUNT</th><th>DATE</th><th>PARTIAL</th><th>PRINCIPAL WITHDRAWN</th><th>TOTAL WITHDRAWN</th><th>PLAN</th></tr></thead>
+              <table class="filterable-table withdrawal-table">
+                <thead id="withdrawals-head"></thead>
                 <tbody id="withdrawals-body">
-                  <tr><td colspan="7" class="loading-cell">Loading your withdrawals…</td></tr>
+                  <tr><td colspan="8" class="loading-cell">Loading your withdrawals…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="content-section transactions-section category-page" id="transactions" aria-labelledby="transactions-title" data-category-page="transactions" hidden>
+            <div class="section-heading">
+              <div><p class="eyebrow">EVERYDAY MONEY</p><h2 id="transactions-title">Transactions</h2></div>
+              <span class="section-meta" id="transaction-meta"></span>
+            </div>
+            <div class="table-frame">
+              <table class="filterable-table transactions-table">
+                <thead id="transactions-head"></thead>
+                <tbody id="transactions-body">
+                  <tr><td colspan="9" class="loading-cell">Loading your transactions…</td></tr>
                 </tbody>
               </table>
             </div>
