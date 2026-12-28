@@ -43,6 +43,15 @@ function accountSaveError(error) {
   if (error?.code === "42P01") {
     return "The FINANCE.ACCOUNT table was not found. Check that DATABASE_URL points to the Neon database and branch containing the FINANCE schema.";
   }
+  if (error?.code === "23502") {
+    const column = error.column ||
+      (typeof error.message === "string"
+        ? error.message.match(/null value in column "([^"]+)"/)?.[1]
+        : undefined);
+    return column
+      ? `The database requires a value for "${column}". Check the ACCOUNT table's NOT NULL columns and try again.`
+      : "The database rejected this account because a required value was empty. Check the ACCOUNT table's NOT NULL columns.";
+  }
   if (error?.code === "42501") {
     return "The database role in DATABASE_URL needs permission to insert rows into FINANCE.ACCOUNT.";
   }

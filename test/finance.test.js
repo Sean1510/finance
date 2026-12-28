@@ -262,3 +262,24 @@ test("missing account detail columns report the required Neon migration", async 
   assert.equal(response.statusCode, 500);
   assert.match(JSON.parse(response.body).error, /001_add_account_details\.sql/);
 });
+
+test("not-null database errors identify the required account column", async () => {
+  sqlError = Object.assign(
+    new Error('null value in column "TRANSIT NUMBER" of relation "ACCOUNT" violates not-null constraint'),
+    { code: "23502" },
+  );
+  const response = await handler(event({
+    action: "createAccount",
+    accountHolder: "Alex Example",
+    bankName: "CIBC",
+    institutionNumber: "010",
+    accountNumber: "12345678",
+    type: "Chequing",
+    jointAccount: false,
+    initialBalance: "100.00",
+  }));
+  sqlError = undefined;
+
+  assert.equal(response.statusCode, 500);
+  assert.match(JSON.parse(response.body).error, /"TRANSIT NUMBER"/);
+});
