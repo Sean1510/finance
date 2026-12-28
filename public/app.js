@@ -22,6 +22,8 @@ const elements = {
   withdrawDialog: document.querySelector("#withdraw-dialog"),
   withdrawForm: document.querySelector("#withdraw-form"),
   withdrawFormError: document.querySelector("#withdraw-form-error"),
+  withdrawalDestinationSelect: document.querySelector('[name="destinationAccountId"]'),
+  withdrawalDestinationNote: document.querySelector("#withdrawal-destination-note"),
   withdrawalType: document.querySelectorAll('[name="withdrawalType"]'),
   withdrawalPlanField: document.querySelector("#withdrawal-plan-field"),
   withdrawalPlanInput: document.querySelector('[name="withdrawalPlan"]'),
@@ -391,6 +393,90 @@ function selectedWithdrawalType() {
   return [...elements.withdrawalType].find((input) => input.checked)?.value || "partial";
 }
 
+function withdrawalAccountLabel(account) {
+  const bank = account["BANK NAME"] || "Bank";
+  const type = account.TYPE || "Account";
+  const number = String(account["ACCOUNT NUMBER"] || "");
+  const maskedNumber = number ? ` · ••${number.slice(-4)}` : "";
+  return `${bank} · ${type}${maskedNumber}`;
+}
+
+function withdrawalDestinationOptions(deposit) {
+  const depositedTo = deposit["DEPOSITED TO BANK ACCOUNT"];
+  if (depositedTo !== null && depositedTo !== undefined && depositedTo !== "") {
+    const account = state.accounts.find((candidate) => String(candidate.id) === String(depositedTo));
+    const eligible = account && /\bchequing\b|\bchecking\b|\bsavings?\b|\bcredit card\b/i.test(String(account.TYPE || ""));
+    let note = "Using the account specified by this deposit.";
+    if (!account) {
+      note = "This deposit's destination account is not in ACCOUNT. Update the account reference before withdrawing.";
+    } else if (!eligible) {
+      note = "The specified destination is not a chequing, savings, or credit-card account.";
+    }
+    return {
+      accounts: eligible ? [account] : [],
+      note,
+    };
+  }
+
+  const source = state.accounts.find((account) => String(account.id) === String(deposit["ACCOUNT ID"]));
+  if (!source) {
+    return {
+      accounts: [],
+      note: "The deposit's account holder and bank could not be matched. Verify its ACCOUNT ID.",
+    };
+  }
+  if (!String(source["ACCOUNT HOLDER"] || "").trim() || !String(source["BANK NAME"] || "").trim()) {
+    return {
+      accounts: [],
+      note: "The deposit's account holder or bank name is missing. Update the account details before withdrawing.",
+    };
+  }
+
+  const normalize = (value) => String(value || "").trim().toLowerCase();
+  const accounts = state.accounts.filter((account) =>
+    /\bchequing\b|\bchecking\b/i.test(String(account.TYPE || "")) &&
+    normalize(account["ACCOUNT HOLDER"]) === normalize(source["ACCOUNT HOLDER"]) &&
+    normalize(account["BANK NAME"]) === normalize(source["BANK NAME"]),
+  );
+  return {
+    accounts,
+    note: accounts.length > 1
+      ? "Choose the matching chequing account for this account holder and bank."
+      : accounts.length === 1
+        ? "Using the same holder's chequing account at this bank."
+        : "No matching chequing account was found for this holder and bank. Add the account before withdrawing.",
+  };
+}
+
+function updateWithdrawalDestination(deposit) {
+  const select = elements.withdrawalDestinationSelect;
+  const { accounts, note } = withdrawalDestinationOptions(deposit);
+  select.replaceChildren();
+
+  if (accounts.length !== 1) {
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = accounts.length ? "Choose a chequing account…" : "No destination account available";
+    placeholder.selected = true;
+    select.append(placeholder);
+  }
+
+  accounts.forEach((account) => {
+    const option = document.createElement("option");
+    option.value = String(account.id);
+    option.textContent = withdrawalAccountLabel(account);
+    select.append(option);
+  });
+
+  if (accounts.length === 1) select.value = String(accounts[0].id);
+  select.disabled = accounts.length === 0;
+  elements.withdrawalDestinationNote.textContent = note;
+  if (!accounts.length) {
+    elements.withdrawFormError.textContent = note;
+    elements.withdrawFormError.hidden = false;
+  }
+}
+
 function updateWithdrawalForm() {
   const deposit = state.selectedWithdrawalDeposit;
   if (!deposit) return;
@@ -416,6 +502,7 @@ function openWithdrawal(deposit) {
     new Date().toISOString().slice(0, 10);
   document.querySelector("#withdraw-description").textContent =
     `${deposit["GIC TYPE"] || "Deposit"} · GIC ${deposit.GIC || "—"} · ${accountLabel(deposit)}. Current principal ${amount(deposit["PRINCIPAL VALUE"])}.`;
+  updateWithdrawalDestination(deposit);
   updateWithdrawalForm();
   elements.withdrawDialog.showModal();
   elements.withdrawForm.elements.namedItem("principalWithdrawn").focus();
@@ -444,6 +531,7 @@ async function submitWithdrawal(event) {
         totalWithdrawn: form.get("totalWithdrawn"),
         transactionDate: form.get("transactionDate"),
         withdrawalPlan: form.get("withdrawalPlan"),
+        destinationAccountId: form.get("destinationAccountId"),
         redeemable: deposit.REDEEMABLE,
       }),
     });

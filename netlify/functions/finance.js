@@ -344,9 +344,13 @@ async function withdrawDeposit(sql, body) {
   const total = body.totalWithdrawn;
   const transactionDate = body.transactionDate;
   const plan = body.withdrawalPlan;
+  const destinationAccountId = Number(body.destinationAccountId);
 
   if (!Number.isSafeInteger(id) || id < 1) {
     return respond(400, { error: "Choose a valid deposit." });
+  }
+  if (!Number.isSafeInteger(destinationAccountId) || destinationAccountId < 1) {
+    return respond(400, { error: "Choose a valid destination account." });
   }
   if (withdrawalType !== "partial" && withdrawalType !== "full") {
     return respond(400, { error: "Choose a partial or full withdrawal." });
@@ -375,8 +379,13 @@ async function withdrawDeposit(sql, body) {
       sql`SELECT pg_advisory_xact_lock(${LOCK_NAMESPACE}, ${id})`,
       sql`
         WITH source AS MATERIALIZED (
-          SELECT d.*
+          SELECT
+            d.*,
+            source_account."ACCOUNT HOLDER" AS source_account_holder,
+            source_account."BANK NAME" AS source_bank_name
           FROM "FINANCE"."DEPOSIT" AS d
+          LEFT JOIN "FINANCE"."ACCOUNT" AS source_account
+            ON source_account.id = d."ACCOUNT ID"
           WHERE d.id = ${id}
             AND NOT EXISTS (
               SELECT 1
@@ -389,6 +398,32 @@ async function withdrawDeposit(sql, body) {
               (NOT ${isPartial}::boolean AND ${principal}::numeric = d."PRINCIPAL VALUE")
             )
             AND (d."REDEEMABLE" IS TRUE OR NULLIF(${trimmedPlan}, '') IS NOT NULL)
+        ),
+        destination AS MATERIALIZED (
+          SELECT destination_account.id
+          FROM source
+          JOIN "FINANCE"."ACCOUNT" AS destination_account
+            ON destination_account.id = ${destinationAccountId}
+          WHERE (
+            (
+              source."DEPOSITED TO BANK ACCOUNT" IS NOT NULL
+              AND source."DEPOSITED TO BANK ACCOUNT"::text = destination_account.id::text
+            )
+            OR (
+              source."DEPOSITED TO BANK ACCOUNT" IS NULL
+              AND LOWER(BTRIM(destination_account."TYPE")) LIKE '%chequing%'
+              AND LOWER(BTRIM(destination_account."ACCOUNT HOLDER")) =
+                  LOWER(BTRIM(source.source_account_holder))
+              AND LOWER(BTRIM(destination_account."BANK NAME")) =
+                  LOWER(BTRIM(source.source_bank_name))
+            )
+          )
+            AND (
+              LOWER(BTRIM(destination_account."TYPE")) LIKE '%chequing%'
+              OR LOWER(BTRIM(destination_account."TYPE")) LIKE '%checking%'
+              OR LOWER(BTRIM(destination_account."TYPE")) LIKE '%saving%'
+              OR LOWER(BTRIM(destination_account."TYPE")) LIKE '%credit card%'
+            )
         ),
         new_withdrawal AS (
           INSERT INTO "FINANCE"."WITHDRAWL" (
@@ -407,6 +442,25 @@ async function withdrawDeposit(sql, body) {
             ${total}::numeric,
             NULLIF(${trimmedPlan}, '')
           FROM source
+          CROSS JOIN destination
+          RETURNING id
+        ),
+        new_transaction AS (
+          INSERT INTO "FINANCE"."TRANSACTIONS" (
+            "ACCOUNT ID",
+            "TRANSACTION DATE",
+            "AMOUNT",
+            "DIRECTION",
+            "CATEGORY"
+          )
+          SELECT
+            destination.id,
+            ${transactionDate}::date,
+            ${total}::numeric,
+            'Income',
+            'Account-to-account transfer'
+          FROM destination
+          CROSS JOIN new_withdrawal
           RETURNING id
         ),
         remaining_deposit AS (
@@ -444,13 +498,16 @@ async function withdrawDeposit(sql, body) {
             source."ISSUE DATE"
           FROM source
           CROSS JOIN new_withdrawal
+          CROSS JOIN new_transaction
           WHERE ${isPartial}::boolean
           RETURNING id
         )
         SELECT
           new_withdrawal.id AS "withdrawalId",
-          remaining_deposit.id AS "remainingDepositId"
+          remaining_deposit.id AS "remainingDepositId",
+          new_transaction.id AS "transactionId"
         FROM new_withdrawal
+        CROSS JOIN new_transaction
         LEFT JOIN remaining_deposit ON true
       `,
     ]);
@@ -458,13 +515,14 @@ async function withdrawDeposit(sql, body) {
     const created = withdrawalResult[0];
     if (!created) {
       return respond(409, {
-        error: "This deposit cannot be withdrawn with those details. It may already have a withdrawal, or the principal amount may not match the deposit balance.",
+        error: "This deposit cannot be withdrawn with those details. It may already have a withdrawal, the principal may not match the balance, or the destination account may not match the deposit's payout account or eligible same-holder account.",
       });
     }
 
     return respond(201, {
       withdrawalId: created.withdrawalId,
       remainingDepositId: created.remainingDepositId,
+      transactionId: created.transactionId,
     });
   } catch (error) {
     console.error("Could not withdraw deposit", error);
@@ -472,7 +530,7 @@ async function withdrawDeposit(sql, body) {
       ? ` (SQLSTATE ${error.code})`
       : "";
     return respond(500, {
-      error: `The withdrawal could not be saved${sqlState}. Check the WITHDRAWL migration and database permissions.`,
+      error: `The withdrawal could not be saved${sqlState}. Check the WITHDRAWL and TRANSACTIONS migrations and database permissions.`,
     });
   }
 }

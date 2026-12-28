@@ -85,6 +85,7 @@ test("renewal atomically inserts the new deposit and linked withdrawal", async (
   assert.match(renewalSql, /"PRINCIPAL WITHDRAWN"/);
   assert.match(renewalSql, /"TOTAL WITHDRAWN"/);
   assert.match(renewalSql, /"PARTIAL REDEEM INDICATOR"/);
+  assert.doesNotMatch(renewalSql, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
   assert.match(
     renewalSql,
     /source\.id,\s*source\."MATURITY DATE",\s*false,\s*source\."PRINCIPAL VALUE",\s*new_deposit\."PRINCIPAL VALUE",\s*'Automatic renewal'/
@@ -123,13 +124,14 @@ function withdrawalInput(overrides = {}) {
     totalWithdrawn: "505.00",
     transactionDate: "2026-03-01",
     withdrawalPlan: "",
+    destinationAccountId: 3,
     redeemable: true,
     ...overrides,
   };
 }
 
 test("partial withdrawal records the amounts and creates the proportional remainder deposit", async () => {
-  transactionResponse = [[], [{ withdrawalId: 7, remainingDepositId: 36 }]];
+  transactionResponse = [[], [{ withdrawalId: 7, remainingDepositId: 36, transactionId: 52 }]];
   transactionQueries = null;
 
   const response = await handler(event(withdrawalInput()));
@@ -138,6 +140,7 @@ test("partial withdrawal records the amounts and creates the proportional remain
   assert.deepEqual(JSON.parse(response.body), {
     withdrawalId: 7,
     remainingDepositId: 36,
+    transactionId: 52,
   });
   assert.equal(transactionQueries.length, 2);
   assert.match(transactionQueries[0].text, /pg_advisory_xact_lock/);
@@ -146,16 +149,30 @@ test("partial withdrawal records the amounts and creates the proportional remain
   assert.match(withdrawalSql, /"PRINCIPAL WITHDRAWN"/);
   assert.match(withdrawalSql, /"TOTAL WITHDRAWN"/);
   assert.match(withdrawalSql, /"WITHDRAWAL PLAN"/);
+  assert.match(withdrawalSql, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
+  assert.match(withdrawalSql, /"ACCOUNT ID"/);
+  assert.match(withdrawalSql, /"DIRECTION"/);
+  assert.match(withdrawalSql, /"CATEGORY"/);
+  assert.match(withdrawalSql, /'Income'/);
+  assert.match(withdrawalSql, /'Account-to-account transfer'/);
+  assert.match(withdrawalSql, /source\."DEPOSITED TO BANK ACCOUNT"::text = destination_account\.id::text/);
+  assert.match(withdrawalSql, /destination_account\."TYPE"/);
+  assert.match(withdrawalSql, /%chequing%/);
+  assert.match(withdrawalSql, /%saving%/);
+  assert.match(withdrawalSql, /%credit card%/);
+  assert.match(withdrawalSql, /destination_account\."ACCOUNT HOLDER"/);
+  assert.match(withdrawalSql, /destination_account\."BANK NAME"/);
   assert.match(withdrawalSql, /ROUND\(/);
   assert.match(withdrawalSql, /source\."PROJECTED MATURITY VALUE"/);
   assert.match(withdrawalSql, /source\."PRINCIPAL VALUE" -/);
   assert.match(withdrawalSql, /WHERE w\."GIC" = d\.id\s*\)/);
   assert.ok(transactionQueries[1].values.includes("500.00"));
   assert.ok(transactionQueries[1].values.includes("505.00"));
+  assert.ok(transactionQueries[1].values.includes(3));
 });
 
 test("full withdrawal records the full principal and does not create a remainder deposit", async () => {
-  transactionResponse = [[], [{ withdrawalId: 8, remainingDepositId: null }]];
+  transactionResponse = [[], [{ withdrawalId: 8, remainingDepositId: null, transactionId: 53 }]];
 
   const response = await handler(event(withdrawalInput({
     withdrawalType: "full",
@@ -167,6 +184,7 @@ test("full withdrawal records the full principal and does not create a remainder
   assert.deepEqual(JSON.parse(response.body), {
     withdrawalId: 8,
     remainingDepositId: null,
+    transactionId: 53,
   });
   assert.ok(transactionQueries[1].values.includes(false));
   assert.match(transactionQueries[1].text, /WHERE .*boolean/);
@@ -183,7 +201,7 @@ test("withdrawal requires a plan for a non-redeemable deposit", async () => {
 });
 
 test("non-redeemable withdrawal saves its selected plan", async () => {
-  transactionResponse = [[], [{ withdrawalId: 9, remainingDepositId: null }]];
+  transactionResponse = [[], [{ withdrawalId: 9, remainingDepositId: null, transactionId: 54 }]];
   transactionQueries = null;
 
   const response = await handler(event(withdrawalInput({
@@ -196,6 +214,16 @@ test("non-redeemable withdrawal saves its selected plan", async () => {
 
   assert.equal(response.statusCode, 201);
   assert.ok(transactionQueries[1].values.includes("HBP"));
+});
+
+test("withdrawal requires a destination ACCOUNT id", async () => {
+  transactionQueries = null;
+
+  const response = await handler(event(withdrawalInput({ destinationAccountId: undefined })));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /destination account/);
+  assert.equal(transactionQueries, null);
 });
 
 test("partial withdrawal rejects a principal equal to the full balance", async () => {

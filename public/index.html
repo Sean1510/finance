@@ -209,6 +209,11 @@
             <span>Transaction date</span>
             <input name="transactionDate" type="date" required>
           </label>
+          <label class="form-field full-field" id="withdrawal-destination-field">
+            <span>Deposit proceeds to</span>
+            <select name="destinationAccountId" required></select>
+            <small id="withdrawal-destination-note"></small>
+          </label>
           <label class="form-field withdrawal-plan-field" id="withdrawal-plan-field" hidden>
             <span>Withdrawal plan <small>Required for non-redeemable deposits</small></span>
             <input name="withdrawalPlan" type="text" maxlength="120" list="withdrawal-plan-suggestions" placeholder="e.g. HBP, LLP">
