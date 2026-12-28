@@ -149,6 +149,7 @@ async function createAccount(sql, body) {
   if (!validBalance(body.initialBalance)) {
     return respond(400, { error: "Enter an initial balance with up to two decimal places." });
   }
+  values.initialBalance = body.initialBalance;
   if (body.jointAccount &&
       (typeof body.otherAccountHolder !== "string" ||
        !body.otherAccountHolder.trim() ||

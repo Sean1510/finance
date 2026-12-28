@@ -143,7 +143,7 @@ test("joint account creation inserts one record for each holder with shared acco
       "ACCOUNT HOLDER": "Alex Example",
       "ACCOUNT NUMBER": "12345678",
       "JOINT ACCOUNT": true,
-      "INITIAL BALANCE": "1250.00",
+      "INITIAL BALANCE": "0.01",
     },
     {
       id: 13,
@@ -151,7 +151,7 @@ test("joint account creation inserts one record for each holder with shared acco
       "ACCOUNT HOLDER": "Sam Example",
       "ACCOUNT NUMBER": "12345678",
       "JOINT ACCOUNT": true,
-      "INITIAL BALANCE": "1250.00",
+      "INITIAL BALANCE": "0.01",
     },
   ];
   sqlResponse = accounts;
@@ -167,7 +167,7 @@ test("joint account creation inserts one record for each holder with shared acco
     accountNumber: "12345678",
     type: "Chequing",
     jointAccount: true,
-    initialBalance: "1250.00",
+    initialBalance: "0.01",
   }));
 
   assert.equal(response.statusCode, 201);
@@ -180,10 +180,18 @@ test("joint account creation inserts one record for each holder with shared acco
   assert.match(sqlQueries[0].text, /"BANK NAME"/);
   assert.match(sqlQueries[0].text, /"JOINT ACCOUNT"/);
   assert.match(sqlQueries[0].text, /"INITIAL BALANCE"/);
-  assert.ok(sqlQueries[0].values.includes("CIBC"));
-  assert.ok(sqlQueries[0].values.includes("Alex Example"));
-  assert.ok(sqlQueries[0].values.includes("Sam Example"));
-  assert.ok(sqlQueries[0].values.includes(true));
+  assert.deepEqual(sqlQueries[0].values, [
+    "Alex Example",
+    "Sam Example",
+    true,
+    "010",
+    "12345",
+    "12345678",
+    "Chequing",
+    "CIBC",
+    true,
+    "0.01",
+  ]);
 });
 
 test("joint account creation requires a second holder name", async () => {
@@ -224,6 +232,7 @@ test("non-joint account creation inserts only the primary holder", async () => {
   assert.equal(response.statusCode, 201);
   assert.deepEqual(JSON.parse(response.body), { accounts: [account] });
   assert.ok(sqlQueries[0].values.includes(false));
+  assert.ok(sqlQueries[0].values.includes("100.00"));
 });
 
 test("account creation validates required details before inserting", async () => {
