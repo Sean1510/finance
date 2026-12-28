@@ -28,6 +28,8 @@ const elements = {
   depositForm: document.querySelector("#deposit-form"),
   depositFormError: document.querySelector("#deposit-form-error"),
   depositAccountSelect: document.querySelector("#deposit-account-id"),
+  depositFundingSelect: document.querySelector("#deposit-funding-account"),
+  depositFundingNote: document.querySelector("#deposit-funding-note"),
   depositFrequencySelect: document.querySelector("#deposit-payment-frequency"),
   depositFrequencyOtherField: document.querySelector("#deposit-frequency-other-field"),
   depositFrequencyOtherInput: document.querySelector("#deposit-payment-frequency-other"),
@@ -750,6 +752,20 @@ function updateDepositDestinationChoices() {
   const sourceAccount = state.accounts.find((account) =>
     String(account.id) === elements.depositAccountSelect.value);
   const destinations = eligibleMaturityAccounts(sourceAccount);
+  elements.depositFundingSelect.replaceChildren(
+    new Option(destinations.length ? "Choose an account…" : "No matching chequing or savings account", ""),
+  );
+  destinations.forEach((account) => {
+    elements.depositFundingSelect.add(
+      new Option(depositAccountOptionLabel(account), String(account.id)),
+    );
+  });
+  elements.depositFundingNote.textContent = sourceAccount
+    ? destinations.length
+      ? "Only this holder's chequing or savings accounts at the selected bank are listed."
+      : "No eligible account was found for this holder and bank."
+    : "Choose the deposit account first.";
+
   elements.depositDestinationSelect.replaceChildren(
     new Option(destinations.length ? "Choose an account…" : "No matching chequing or savings account", ""),
   );
@@ -837,6 +853,7 @@ async function submitDeposit(event) {
         projectedMaturityValue: form.get("projectedMaturityValue"),
         redeemable: form.get("redeemable") === "true",
         accountId: form.get("accountId"),
+        fundingAccountId: form.get("fundingAccountId"),
         currentMaturityInstructions: maturityInstructions,
         depositedToBankAccount: maturityInstructions ===
           "Deposit both Principal and Interest into my CIBC account"

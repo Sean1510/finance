@@ -29,7 +29,7 @@ Deposits with an existing withdrawal are treated as already renewed and cannot b
 
 ## Adding a deposit
 
-Use **Add deposit** on the Deposits view to enter the certificate details, issue/maturity dates, values, redeemability, and maturity instructions. The account selector displays account numbers and holder/bank details for selection, but saves the selected `ACCOUNT.id` to `DEPOSIT."ACCOUNT ID"`. Payment frequency defaults to `At Maturity`; choose **Other…** to enter a custom frequency.
+Use **Add deposit** on the Deposits view to enter the certificate details, issue/maturity dates, values, redeemability, and maturity instructions. The account selector displays account numbers and holder/bank details for selection, but saves the selected `ACCOUNT.id` to `DEPOSIT."ACCOUNT ID"`. Payment frequency defaults to `At Maturity`; choose **Other…** to enter a custom frequency. Select the funding chequing or savings account from the same holder and bank; saving the deposit also creates an `Outcome` transaction on that account for the principal amount, dated on the issue date and categorized as `Savings/investments`.
 
 Selecting **Deposit both Principal and Interest into my CIBC account** reveals the payout-account selector. It only lists chequing or savings accounts for the same holder at the same bank, and saves the selected `ACCOUNT.id` to `DEPOSIT."DEPOSITED TO BANK ACCOUNT"`. The server verifies both account references before inserting the deposit.
 

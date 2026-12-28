@@ -79,33 +79,50 @@ function depositInput(overrides = {}) {
     projectedMaturityValue: "2593.52",
     redeemable: false,
     accountId: "3",
+    fundingAccountId: "4",
     currentMaturityInstructions: "Renew both Principal and Interest",
     depositedToBankAccount: null,
     ...overrides,
   };
 }
 
-test("deposit creation saves selected ACCOUNT ids and deposit fields", async () => {
-  sqlResponse = [{ id: 64 }];
+test("deposit creation saves account ids and records the funding outcome", async () => {
+  sqlResponse = [{ depositId: 64, transactionId: 72 }];
   sqlQueries = [];
 
   const response = await handler(event(depositInput()));
 
   assert.equal(response.statusCode, 201);
-  assert.deepEqual(JSON.parse(response.body), { depositId: 64 });
+  assert.deepEqual(JSON.parse(response.body), { depositId: 64, transactionId: 72 });
   assert.equal(sqlQueries.length, 1);
   assert.match(sqlQueries[0].text, /INSERT INTO "FINANCE"\."DEPOSIT"/);
   assert.match(sqlQueries[0].text, /deposit_account\.id/);
   assert.match(sqlQueries[0].text, /"ACCOUNT ID"/);
   assert.match(sqlQueries[0].text, /"DEPOSITED TO BANK ACCOUNT"/);
+  assert.match(sqlQueries[0].text, /funding_account\.id/);
+  assert.match(sqlQueries[0].text, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
+  assert.match(sqlQueries[0].text, /'Outcome'/);
+  assert.match(sqlQueries[0].text, /'Savings\/investments'/);
+  assert.match(
+    sqlQueries[0].text,
+    /SELECT\s+funding_account\.id,\s+\$parameter\s*::date,\s+\$parameter\s*::numeric,\s+'Outcome',\s+'Savings\/investments'/
+  );
+  assert.match(sqlQueries[0].text, /funding\."ACCOUNT HOLDER"/);
+  assert.match(sqlQueries[0].text, /funding\."BANK NAME"/);
+  assert.match(sqlQueries[0].text, /funding\."TYPE"/);
+  assert.match(sqlQueries[0].text, /%chequing%/);
+  assert.match(sqlQueries[0].text, /%saving%/);
   assert.ok(sqlQueries[0].values.includes(3));
+  assert.ok(sqlQueries[0].values.includes(4));
   assert.ok(sqlQueries[0].values.includes("620504491"));
+  assert.ok(sqlQueries[0].values.includes("2026-02-21"));
+  assert.ok(sqlQueries[0].values.includes("2489.91"));
   assert.ok(sqlQueries[0].values.includes("At Maturity"));
   assert.ok(sqlQueries[0].values.includes(false));
 });
 
 test("deposit creation validates and records a same-holder payout account id", async () => {
-  sqlResponse = [{ id: 65 }];
+  sqlResponse = [{ depositId: 65, transactionId: 73 }];
   sqlQueries = [];
 
   const response = await handler(event(depositInput({
@@ -132,6 +149,16 @@ test("deposit creation requires a maturity payout account only for the CIBC inst
 
   assert.equal(response.statusCode, 400);
   assert.match(JSON.parse(response.body).error, /same-holder chequing or savings account/);
+  assert.equal(sqlQueries.length, 0);
+});
+
+test("deposit creation requires a funding account", async () => {
+  sqlQueries = [];
+
+  const response = await handler(event(depositInput({ fundingAccountId: undefined })));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /account to fund this deposit/);
   assert.equal(sqlQueries.length, 0);
 });
 

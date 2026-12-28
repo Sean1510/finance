@@ -253,6 +253,8 @@ async function createDeposit(sql, body) {
   const projected = body.projectedMaturityValue;
   const redeemable = body.redeemable;
   const accountId = Number(body.accountId);
+  const fundingInput = body.fundingAccountId;
+  const fundingAccountId = Number(fundingInput);
   const maturityInstructions = body.currentMaturityInstructions;
   const issueDate = body.issueDate;
   const destinationInput = body.depositedToBankAccount;
@@ -284,6 +286,9 @@ async function createDeposit(sql, body) {
   if (!Number.isSafeInteger(accountId) || accountId < 1) {
     return respond(400, { error: "Choose an account from ACCOUNT." });
   }
+  if (!Number.isSafeInteger(fundingAccountId) || fundingAccountId < 1) {
+    return respond(400, { error: "Choose a chequing or savings account to fund this deposit." });
+  }
   if (!DEPOSIT_INSTRUCTIONS.includes(maturityInstructions)) {
     return respond(400, { error: "Choose a valid current maturity instruction." });
   }
@@ -307,6 +312,21 @@ async function createDeposit(sql, body) {
         SELECT id, "ACCOUNT HOLDER", "BANK NAME"
         FROM "FINANCE"."ACCOUNT"
         WHERE id = ${accountId}
+      ),
+      funding_account AS MATERIALIZED (
+        SELECT funding.id
+        FROM deposit_account
+        JOIN "FINANCE"."ACCOUNT" AS funding
+          ON funding.id = ${fundingAccountId}
+        WHERE LOWER(BTRIM(funding."ACCOUNT HOLDER")) =
+                LOWER(BTRIM(deposit_account."ACCOUNT HOLDER"))
+          AND LOWER(BTRIM(funding."BANK NAME")) =
+                LOWER(BTRIM(deposit_account."BANK NAME"))
+          AND (
+            LOWER(BTRIM(funding."TYPE")) LIKE '%chequing%'
+            OR LOWER(BTRIM(funding."TYPE")) LIKE '%checking%'
+            OR LOWER(BTRIM(funding."TYPE")) LIKE '%saving%'
+          )
       ),
       destination_account AS MATERIALIZED (
         SELECT destination.id
@@ -352,11 +372,33 @@ async function createDeposit(sql, body) {
           CASE WHEN ${needsDestination}::boolean THEN destination_account.id ELSE NULL END,
           ${issueDate}::date
         FROM deposit_account
+        CROSS JOIN funding_account
         LEFT JOIN destination_account ON true
         WHERE NOT ${needsDestination}::boolean OR destination_account.id IS NOT NULL
         RETURNING id
+      ),
+      funding_transaction AS (
+        INSERT INTO "FINANCE"."TRANSACTIONS" (
+          "ACCOUNT ID",
+          "TRANSACTION DATE",
+          "AMOUNT",
+          "DIRECTION",
+          "CATEGORY"
+        )
+        SELECT
+          funding_account.id,
+          ${issueDate}::date,
+          ${principal}::numeric,
+          'Outcome',
+          'Savings/investments'
+        FROM created
+        CROSS JOIN funding_account
+        RETURNING id
       )
-      SELECT id FROM created
+      SELECT created.id AS "depositId",
+             funding_transaction.id AS "transactionId"
+      FROM created
+      CROSS JOIN funding_transaction
     `;
 
     if (!result[0]) {
@@ -365,7 +407,10 @@ async function createDeposit(sql, body) {
       });
     }
 
-    return respond(201, { depositId: result[0].id });
+    return respond(201, {
+      depositId: result[0].depositId,
+      transactionId: result[0].transactionId,
+    });
   } catch (error) {
     console.error("Could not create deposit", error);
     const sqlState = typeof error?.code === "string" && /^\d{5}$/.test(error.code)

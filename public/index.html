@@ -209,6 +209,11 @@
             <span>Account number and holder</span>
             <select name="accountId" id="deposit-account-id" required></select>
           </label>
+          <label class="form-field full-field">
+            <span>Bank account used to fund transaction</span>
+            <select name="fundingAccountId" id="deposit-funding-account" required></select>
+            <small id="deposit-funding-note"></small>
+          </label>
           <label class="form-field">
             <span>Certificate number (GIC)</span>
             <input name="gic" type="text" maxlength="100" required>
