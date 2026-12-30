@@ -112,7 +112,7 @@ h2 { margin: 0; font: 700 19px "Manrope", sans-serif; letter-spacing: -.45px; }
 .account-details { display: flex; justify-content: space-between; gap: 8px; margin-top: 13px; padding-top: 10px; border-top: 1px solid #f0f2f0; color: #89958d; font-size: 9px; }
 .account-details > span:last-child { display: flex; gap: 5px; }
 .account-details strong { color: #415a48; font-size: 9px; }
-.section-actions { display: flex; align-items: center; gap: 11px; }
+.section-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 11px; }
 .add-account-button { height: 32px; padding: 0 10px; font-size: 9px; }
 .empty-accounts { grid-column: 1/-1; padding: 19px; border: 1px dashed #dfe6e0; border-radius: 9px; color: #8b9790; font-size: 11px; text-align: center; }
 .skeleton-card { height: 106px; border: 1px solid #edf0ed; border-radius: 9px; background: linear-gradient(100deg,#fff 30%,#f6f8f6 50%,#fff 70%); background-size: 200% 100%; animation: shimmer 1.3s infinite; }
@@ -138,6 +138,7 @@ th { height: 39px; padding: 0 13px; border-bottom: 1px solid #edf0ed; color: #97
 td { height: 56px; padding: 7px 13px; border-bottom: 1px solid #f0f2f0; color: #546159; font-size: 10px; }
 tbody tr:last-child td { border-bottom: 0; }
 .deposit-cell { display: flex; align-items: center; gap: 9px; min-width: 174px; }
+.combined-deposit-checkbox { width: 15px; height: 15px; margin: 0 1px 0 0; accent-color: var(--green); }
 .deposit-symbol { display: grid; flex: 0 0 auto; place-items: center; width: 29px; height: 29px; border-radius: 8px; background: #f1f5f1; color: #66866d; font-size: 12px; }
 .deposit-cell > span:last-child { display: grid; gap: 4px; }
 .deposit-cell strong { max-width: 170px; overflow: hidden; color: #36443b; font-size: 10px; text-overflow: ellipsis; }
@@ -204,6 +205,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .dialog-actions { display: flex; justify-content: end; gap: 8px; }
 .button-primary, .button-secondary { height: 37px; padding: 0 13px; border-radius: 7px; font-size: 10px; font-weight: 700; }
 .button-secondary { border: 1px solid #e1e7e2; background: #fff; color: #6d7a71; }
+.button-secondary:disabled { opacity: .55; cursor: default; }
 .button-primary { display: flex; align-items: center; gap: 10px; border: 1px solid var(--green); background: var(--green); color: #fff; }
 .button-primary:hover { background: var(--green-dark); }.button-primary:disabled { opacity: .65; cursor: wait; }
 .toast { position: fixed; right: 24px; bottom: 24px; z-index: 8; padding: 12px 16px; border: 1px solid #d9e9dc; border-radius: 8px; background: #fff; color: #477454; box-shadow: 0 8px 25px #2233271a; font-size: 11px; opacity: 0; pointer-events: none; transform: translateY(8px); transition: .2s ease; }
@@ -219,6 +221,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .login-copy { margin: 8px 0 21px; color: #849088; font-size: 11px; line-height: 1.55; }
 .login-submit { width: 100%; justify-content: center; margin-top: 16px; }
 .login-footnote { margin: 15px 0 0; color: #9aa49d; font-size: 9px; text-align: center; }
+.combined-withdraw-items { display: grid; gap: 8px; max-height: 235px; margin-bottom: 15px; overflow-y: auto; }
+.combined-withdraw-item { display: grid; grid-template-columns: minmax(0, 1fr) 145px; align-items: center; gap: 12px; padding: 10px; border: 1px solid #e7ece7; border-radius: 7px; }
+.combined-withdraw-item > span:first-child { display: grid; gap: 4px; min-width: 0; }
+.combined-withdraw-item strong { overflow: hidden; color: #36443b; font-size: 10px; text-overflow: ellipsis; }
+.combined-withdraw-item small { color: #929d95; font-size: 9px; }
+.combined-total-field { display: grid; gap: 5px; }
+.combined-total-field input { width: 100%; height: 34px; padding: 0 8px; border: 1px solid #e2e8e3; border-radius: 6px; color: #344239; font-size: 10px; }
+.combined-total-field input:focus { border-color: #75a583; box-shadow: 0 0 0 3px #75a5831c; outline: 0; }
 
 @media (min-width: 1500px) { .page-wrap { padding-right: 6%; padding-left: 6%; } }
 @media (max-width: 1050px) {
@@ -246,6 +256,6 @@ tbody tr:last-child td { border-bottom: 0; }
   .welcome-art { position: absolute; right: -28px; opacity: .5; }.welcome-row > div:first-child { position: relative; z-index: 1; }
   .metrics { gap: 8px; }.metric-card { padding: 13px 11px; }.metric-top { font-size: 8px; }.metric-value { font-size: 21px; }.next-value { font-size: 17px; }
   .account-grid { grid-template-columns: 1fr; }.account-card { padding: 12px 13px; }.account-top { margin-bottom: 10px; }
-  .section-heading { align-items: start; flex-direction: column; }.table-tools { width: 100%; }.search-box { flex: 1; }
+  .section-heading { align-items: start; flex-direction: column; }.section-actions { width: 100%; justify-content: flex-start; }.table-tools { width: 100%; }.search-box { flex: 1; }
   .renew-dialog form { padding: 19px; }.form-grid { gap: 11px 8px; }
 }

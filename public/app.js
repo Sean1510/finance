@@ -1,6 +1,14 @@
 const API_URL = "/.netlify/functions/finance";
 const AUTH_URL = "/.netlify/functions/auth";
-const state = { accounts: [], deposits: [], withdrawals: [], transactions: [], selectedDeposit: null, selectedWithdrawalDeposit: null };
+const state = {
+  accounts: [],
+  deposits: [],
+  withdrawals: [],
+  transactions: [],
+  selectedDeposit: null,
+  selectedWithdrawalDeposit: null,
+  combinedDepositIds: [],
+};
 
 const elements = {
   accountsHead: document.querySelector("#accounts-head"),
@@ -37,6 +45,10 @@ const elements = {
   depositDestinationField: document.querySelector("#deposit-destination-field"),
   depositDestinationSelect: document.querySelector("#deposit-destination-account"),
   depositDestinationNote: document.querySelector("#deposit-destination-note"),
+  depositInterestRateField: document.querySelector("#deposit-interest-rate-field"),
+  depositMaturityDateField: document.querySelector("#deposit-maturity-date-field"),
+  depositProjectedValueField: document.querySelector("#deposit-projected-value-field"),
+  depositMaturityInstructionField: document.querySelector("#deposit-maturity-instruction-field"),
   withdrawDialog: document.querySelector("#withdraw-dialog"),
   withdrawForm: document.querySelector("#withdraw-form"),
   withdrawFormError: document.querySelector("#withdraw-form-error"),
@@ -45,7 +57,15 @@ const elements = {
   withdrawalType: document.querySelectorAll('[name="withdrawalType"]'),
   withdrawalPlanField: document.querySelector("#withdrawal-plan-field"),
   withdrawalPlanInput: document.querySelector('[name="withdrawalPlan"]'),
-  partialWithdrawalNote: document.querySelector("#partial-withdrawal-note"),
+  withdrawalTotalInput: document.querySelector('[name="totalWithdrawn"]'),
+  combineWithdrawDialog: document.querySelector("#combine-withdraw-dialog"),
+  combineWithdrawForm: document.querySelector("#combine-withdraw-form"),
+  combineWithdrawError: document.querySelector("#combine-withdraw-form-error"),
+  combineWithdrawItems: document.querySelector("#combine-withdraw-items"),
+  combineWithdrawDestination: document.querySelector("#combined-withdraw-destination"),
+  combineWithdrawDestinationNote: document.querySelector("#combined-withdraw-destination-note"),
+  combineWithdrawPlanField: document.querySelector("#combined-withdraw-plan-field"),
+  combineWithdrawPlanInput: document.querySelector('#combine-withdraw-form [name="withdrawalPlan"]'),
   accountDialog: document.querySelector("#account-dialog"),
   accountForm: document.querySelector("#account-form"),
   accountFormError: document.querySelector("#account-form-error"),
@@ -95,6 +115,7 @@ async function readApiResponse(response) {
 }
 
 function amount(value) {
+  if (value === null || value === undefined || value === "") return "—";
   const numeric = Number(value);
   return Number.isFinite(numeric) ? moneyFormatter.format(numeric) : "—";
 }
@@ -147,6 +168,16 @@ function openDeposits() {
     !deposit.has_withdrawal && !deposit.has_partial_withdrawal);
 }
 
+function isSecurityStockAccount(account) {
+  return /^security\/stock(?:\s*-\s*|$)/i.test(String(account?.TYPE || "").trim());
+}
+
+function depositNeedsWithdrawalPlan(deposit) {
+  return deposit.REDEEMABLE !== true ||
+    /rrsp/i.test(String(deposit.account_type || "")) ||
+    /rrsp/i.test(String(deposit["GIC TYPE"] || ""));
+}
+
 function renderMetrics() {
   const open = openDeposits();
   const principal = open.reduce((sum, deposit) => sum + (Number(deposit["PRINCIPAL VALUE"]) || 0), 0);
@@ -164,6 +195,7 @@ function renderMetrics() {
     elements.nextMaturity.textContent = "No dates yet";
     elements.nextMaturityNote.textContent = "Based on open deposits";
   }
+  updateCombinedWithdrawalButton();
 }
 
 function bankCell(bankName) {
@@ -212,12 +244,19 @@ const tableConfigs = {
     getRows: () => state.deposits,
     sort: { key: "maturity", direction: "asc" },
     columns: [
-      { key: "deposit", label: "DEPOSIT", value: (row) => `${row["GIC TYPE"] || "Deposit"} ${row.GIC || ""} ${row.id}`, render: (row) => `<div class="deposit-cell"><span class="deposit-symbol" aria-hidden="true">▤</span><span><strong>${escapeHtml(row["GIC TYPE"] || "Deposit")}</strong><small>GIC ${escapeHtml(row.GIC || "—")} · #${escapeHtml(row.id)}</small></span></div>` },
+      { key: "deposit", label: "DEPOSIT", value: (row) => `${row["GIC TYPE"] || "Deposit"} ${row["CERTIFICATE NUMBER"] || ""} ${row.id}`, render: (row) => {
+        const selectable = !row.has_withdrawal && !row.has_partial_withdrawal;
+        const checked = state.combinedDepositIds.includes(Number(row.id));
+        const selector = selectable
+          ? `<input class="combined-deposit-checkbox" type="checkbox" data-combine-id="${escapeHtml(row.id)}" aria-label="Select ${escapeHtml(row["GIC TYPE"] || "deposit")} ${escapeHtml(row["CERTIFICATE NUMBER"] || "")}" ${checked ? "checked" : ""}>`
+          : "";
+        return `<div class="deposit-cell">${selector}<span class="deposit-symbol" aria-hidden="true">▤</span><span><strong>${escapeHtml(row["GIC TYPE"] || "Deposit")}</strong><small>Certificate ${escapeHtml(row["CERTIFICATE NUMBER"] || "—")} · #${escapeHtml(row.id)}</small></span></div>`;
+      } },
       { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
       { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
       { key: "accountNumber", label: "ACCOUNT NUMBER", value: (row) => row.account_number, render: (row) => maskedAccountNumber(row.account_number) },
       { key: "principal", label: "PRINCIPAL", sortType: "number", value: (row) => row["PRINCIPAL VALUE"], render: (row) => amount(row["PRINCIPAL VALUE"]) },
-      { key: "rate", label: "RATE", sortType: "number", value: (row) => row["INTEREST RATE"], render: (row) => `<span class="rate-pill">${escapeHtml(row["INTEREST RATE"] ?? "—")}%</span>` },
+      { key: "rate", label: "RATE", sortType: "number", value: (row) => row["INTEREST RATE"], render: (row) => `<span class="rate-pill">${row["INTEREST RATE"] === null || row["INTEREST RATE"] === undefined ? "—" : `${escapeHtml(row["INTEREST RATE"])}%`}</span>` },
       { key: "maturity", label: "MATURITY", sortType: "date", value: (row) => row["MATURITY DATE"], render: (row) => dateText(row["MATURITY DATE"]) },
       { key: "projected", label: "PROJECTED VALUE", sortType: "number", value: (row) => row["PROJECTED MATURITY VALUE"], render: (row) => amount(row["PROJECTED MATURITY VALUE"]) },
       { key: "status", label: "STATUS", filterType: "select", filterLabel: "All statuses", value: depositStatus, render: (row) => `<span class="status-pill ${row.has_withdrawal || row.has_partial_withdrawal ? "closed" : ""}">${escapeHtml(depositStatus(row))}</span>` },
@@ -242,7 +281,7 @@ const tableConfigs = {
     getRows: () => state.withdrawals,
     sort: { key: "date", direction: "desc" },
     columns: [
-      { key: "deposit", label: "DEPOSIT", value: (row) => `${row.certificate_type || "Deposit"} ${row.certificate_number || ""} ${row.GIC}`, render: (row) => `<span class="withdrawal-label">${escapeHtml(row.certificate_type || "Deposit withdrawal")}</span><br><small>GIC ${escapeHtml(row.certificate_number || "—")} · #${escapeHtml(row.GIC)}</small>` },
+      { key: "deposit", label: "DEPOSIT", value: (row) => `${row.certificate_type || "Deposit"} ${row.certificate_number || ""} ${row.GIC}`, render: (row) => `<span class="withdrawal-label">${escapeHtml(row.certificate_type || "Deposit withdrawal")}</span><br><small>Certificate ${escapeHtml(row.certificate_number || "—")} · Deposit #${escapeHtml(row.GIC)}</small>` },
       { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
       { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
       { key: "date", label: "DATE", sortType: "date", value: (row) => row["TRANSACTION DATE"], render: (row) => dateText(row["TRANSACTION DATE"]) },
@@ -400,6 +439,21 @@ function renderTable(config) {
   }).join("")}</tr>`).join("");
 }
 
+function updateCombinedWithdrawalButton() {
+  const button = document.querySelector("#combine-withdrawals-button");
+  if (!button) return;
+  const count = state.combinedDepositIds.length;
+  button.disabled = count < 2;
+  button.textContent = count > 0 ? `Withdraw selected (${count})` : "Withdraw selected";
+}
+
+function clearTableFilters(config) {
+  config.head.querySelectorAll("[data-filter-key]").forEach((control) => {
+    control.value = "";
+  });
+  renderTable(config);
+}
+
 function renderRates() {
   const rates = [...new Set(state.deposits.map((deposit) => deposit["INTEREST RATE"]).filter((rate) => rate !== null && rate !== undefined))];
   document.querySelector("#rate-suggestions").innerHTML = rates.map((rate) => `<option value="${escapeHtml(rate)}"></option>`).join("");
@@ -428,6 +482,8 @@ async function loadData() {
     state.deposits = data.deposits;
     state.withdrawals = data.withdrawals;
     state.transactions = data.transactions;
+    const openIds = new Set(openDeposits().map((deposit) => Number(deposit.id)));
+    state.combinedDepositIds = state.combinedDepositIds.filter((id) => openIds.has(id));
     Object.values(tableConfigs).forEach(updateTableFilterOptions);
     render();
   } catch (error) {
@@ -451,6 +507,7 @@ function showLogin() {
   state.deposits = [];
   state.withdrawals = [];
   state.transactions = [];
+  state.combinedDepositIds = [];
   elements.error.hidden = true;
   loginError.hidden = true;
   loginForm.reset();
@@ -511,11 +568,11 @@ function openRenewal(deposit) {
   form.namedItem("maturityDate").value = addOneYear(deposit["MATURITY DATE"]);
   form.namedItem("principalValue").value = deposit["PROJECTED MATURITY VALUE"] ?? deposit["PRINCIPAL VALUE"] ?? "";
   form.namedItem("projectedMaturityValue").value = "";
-  elements.form.elements.namedItem("certificateNumber").placeholder = deposit.GIC
-    ? `Current: ${deposit.GIC} (leave blank to keep)`
+  elements.form.elements.namedItem("certificateNumber").placeholder = deposit["CERTIFICATE NUMBER"]
+    ? `Current: ${deposit["CERTIFICATE NUMBER"]} (leave blank to keep)`
     : "Enter a certificate number";
   document.querySelector("#renew-description").textContent =
-    `${deposit["GIC TYPE"] || "Deposit"} · GIC ${deposit.GIC || "—"} · ${accountLabel(deposit)}.`;
+    `${deposit["GIC TYPE"] || "Deposit"} · Certificate ${deposit["CERTIFICATE NUMBER"] || "—"} · ${accountLabel(deposit)}.`;
   elements.dialog.showModal();
   form.namedItem("interestRate").focus();
 }
@@ -608,17 +665,17 @@ function withdrawalDestinationOptions(deposit) {
 
   const normalize = (value) => String(value || "").trim().toLowerCase();
   const accounts = state.accounts.filter((account) =>
-    /\bchequing\b|\bchecking\b/i.test(String(account.TYPE || "")) &&
+    /\bchequing\b|\bchecking\b|\bsavings?\b/i.test(String(account.TYPE || "")) &&
     normalize(account["ACCOUNT HOLDER"]) === normalize(source["ACCOUNT HOLDER"]) &&
     normalize(account["BANK NAME"]) === normalize(source["BANK NAME"]),
   );
   return {
     accounts,
     note: accounts.length > 1
-      ? "Choose the matching chequing account for this account holder and bank."
+      ? "Choose the matching chequing or savings account for this account holder and bank."
       : accounts.length === 1
-        ? "Using the same holder's chequing account at this bank."
-        : "No matching chequing account was found for this holder and bank. Add the account before withdrawing.",
+        ? "Using the same holder's chequing or savings account at this bank."
+        : "No matching chequing or savings account was found for this holder and bank. Add the account before withdrawing.",
   };
 }
 
@@ -630,7 +687,7 @@ function updateWithdrawalDestination(deposit) {
   if (accounts.length !== 1) {
     const placeholder = document.createElement("option");
     placeholder.value = "";
-    placeholder.textContent = accounts.length ? "Choose a chequing account…" : "No destination account available";
+    placeholder.textContent = accounts.length ? "Choose an account…" : "No destination account available";
     placeholder.selected = true;
     select.append(placeholder);
   }
@@ -662,8 +719,8 @@ function updateWithdrawalForm() {
   principalInput.max = partial
     ? String(Math.max(0, Number(deposit["PRINCIPAL VALUE"]) - 0.01))
     : String(deposit["PRINCIPAL VALUE"]);
-  elements.partialWithdrawalNote.hidden = !partial;
-  const planRequired = deposit.REDEEMABLE !== true;
+  elements.withdrawalTotalInput.value = partial ? "" : (deposit["PROJECTED MATURITY VALUE"] ?? "");
+  const planRequired = depositNeedsWithdrawalPlan(deposit);
   elements.withdrawalPlanField.hidden = !planRequired;
   elements.withdrawalPlanInput.required = planRequired;
 }
@@ -675,7 +732,7 @@ function openWithdrawal(deposit) {
   elements.withdrawForm.elements.namedItem("transactionDate").value =
     new Date().toISOString().slice(0, 10);
   document.querySelector("#withdraw-description").textContent =
-    `${deposit["GIC TYPE"] || "Deposit"} · GIC ${deposit.GIC || "—"} · ${accountLabel(deposit)}. Current principal ${amount(deposit["PRINCIPAL VALUE"])}.`;
+    `${deposit["GIC TYPE"] || "Deposit"} · Certificate ${deposit["CERTIFICATE NUMBER"] || "—"} · ${accountLabel(deposit)}. Current principal ${amount(deposit["PRINCIPAL VALUE"])}.`;
   updateWithdrawalDestination(deposit);
   updateWithdrawalForm();
   elements.withdrawDialog.showModal();
@@ -707,6 +764,8 @@ async function submitWithdrawal(event) {
         withdrawalPlan: form.get("withdrawalPlan"),
         destinationAccountId: form.get("destinationAccountId"),
         redeemable: deposit.REDEEMABLE,
+        accountType: deposit.account_type,
+        gicType: deposit["GIC TYPE"],
       }),
     });
     const result = await readApiResponse(response);
@@ -722,6 +781,154 @@ async function submitWithdrawal(event) {
   } finally {
     submitButton.disabled = false;
     submitButton.innerHTML = 'Confirm withdrawal <span aria-hidden="true">→</span>';
+  }
+}
+
+function combinedWithdrawalDestinations(deposits) {
+  const source = state.accounts.find((account) =>
+    String(account.id) === String(deposits[0]["ACCOUNT ID"]));
+  const explicitIds = [...new Set(deposits
+    .map((deposit) => deposit["DEPOSITED TO BANK ACCOUNT"])
+    .filter((id) => id !== null && id !== undefined && id !== "")
+    .map(String))];
+  if (explicitIds.length > 1) {
+    return {
+      accounts: [],
+      forced: true,
+      note: "These deposits specify different payout accounts and cannot be combined.",
+    };
+  }
+  if (explicitIds.length === 1) {
+    const account = state.accounts.find((candidate) => String(candidate.id) === explicitIds[0]);
+    const eligible = account &&
+      /\bchequing\b|\bchecking\b|\bsavings?\b/i.test(String(account.TYPE || "")) &&
+      String(account["ACCOUNT HOLDER"] || "").trim().toLowerCase() ===
+        String(source?.["ACCOUNT HOLDER"] || "").trim().toLowerCase() &&
+      String(account["BANK NAME"] || "").trim().toLowerCase() ===
+        String(source?.["BANK NAME"] || "").trim().toLowerCase();
+    return {
+      accounts: eligible ? [account] : [],
+      forced: true,
+      note: eligible
+        ? "Using the payout account specified by the selected deposits."
+        : "A specified payout account is missing or is not the same holder's chequing or savings account at this bank.",
+    };
+  }
+  const accounts = eligibleMaturityAccounts(source);
+  return {
+    accounts,
+    forced: false,
+    note: accounts.length > 1
+      ? "Choose one chequing or savings account for the combined proceeds."
+      : accounts.length === 1
+        ? "Using the same holder's chequing or savings account at this bank."
+        : "No matching chequing or savings account was found for this holder and bank.",
+  };
+}
+
+function openCombinedWithdrawal() {
+  const selected = state.combinedDepositIds
+    .map((id) => state.deposits.find((deposit) => Number(deposit.id) === id))
+    .filter(Boolean);
+  if (selected.length < 2) {
+    showToast("Select at least two open deposits to combine.", true);
+    return;
+  }
+  if (selected.some((deposit) =>
+    String(deposit["ACCOUNT ID"]) !== String(selected[0]["ACCOUNT ID"]))) {
+    showToast("Combined withdrawals must use deposits under the same account.", true);
+    return;
+  }
+  const certificateNumbers = selected.map((deposit) =>
+    String(deposit["CERTIFICATE NUMBER"] || "").trim());
+  if (new Set(certificateNumbers).size !== certificateNumbers.length) {
+    showToast("Combined withdrawals need different certificate numbers.", true);
+    return;
+  }
+
+  elements.combineWithdrawForm.reset();
+  elements.combineWithdrawError.hidden = true;
+  elements.combineWithdrawForm.elements.namedItem("transactionDate").value = localDateInput();
+  elements.combineWithdrawItems.innerHTML = selected.map((deposit) => `
+    <label class="combined-withdraw-item">
+      <span><strong>${escapeHtml(deposit["GIC TYPE"] || "Deposit")}</strong><small>Certificate ${escapeHtml(deposit["CERTIFICATE NUMBER"] || "—")} · Principal ${escapeHtml(amount(deposit["PRINCIPAL VALUE"]))}</small></span>
+      <span class="combined-total-field"><small>Total withdrawn</small><input data-combined-total-id="${escapeHtml(deposit.id)}" type="number" min="0.01" step="0.01" value="${escapeHtml(deposit["PROJECTED MATURITY VALUE"] ?? "")}" required></span>
+    </label>
+  `).join("");
+  document.querySelector("#combine-withdraw-description").textContent =
+    `${selected.length} full withdrawals from ${accountLabel(selected[0])}. Adjust each total if needed; one transaction will record their sum.`;
+
+  const { accounts, forced, note } = combinedWithdrawalDestinations(selected);
+  elements.combineWithdrawDestination.replaceChildren();
+  if (accounts.length !== 1 || !forced) {
+    elements.combineWithdrawDestination.add(new Option(
+      accounts.length ? "Choose an account…" : "No destination account available",
+      "",
+    ));
+  }
+  accounts.forEach((account) => {
+    elements.combineWithdrawDestination.add(
+      new Option(withdrawalAccountLabel(account), String(account.id)),
+    );
+  });
+  if (accounts.length === 1) {
+    elements.combineWithdrawDestination.value = String(accounts[0].id);
+  }
+  elements.combineWithdrawDestination.disabled = !accounts.length || forced;
+  elements.combineWithdrawDestination.required = true;
+  elements.combineWithdrawDestinationNote.textContent = note;
+  elements.combineWithdrawError.hidden = accounts.length > 0;
+  if (!accounts.length) elements.combineWithdrawError.textContent = note;
+
+  const planRequired = selected.some(depositNeedsWithdrawalPlan);
+  elements.combineWithdrawPlanField.hidden = !planRequired;
+  elements.combineWithdrawPlanInput.required = planRequired;
+  elements.combineWithdrawDialog.showModal();
+  const firstTotalInput = elements.combineWithdrawItems.querySelector("[data-combined-total-id]");
+  firstTotalInput?.focus();
+}
+
+async function submitCombinedWithdrawal(event) {
+  event.preventDefault();
+  elements.combineWithdrawError.hidden = true;
+  if (!elements.combineWithdrawDestination.value) {
+    elements.combineWithdrawError.textContent = "Choose an eligible chequing or savings destination account.";
+    elements.combineWithdrawError.hidden = false;
+    return;
+  }
+  const submitButton = document.querySelector("#submit-combine-withdrawal");
+  const form = new FormData(elements.combineWithdrawForm);
+  const deposits = [...elements.combineWithdrawItems.querySelectorAll("[data-combined-total-id]")]
+    .map((input) => ({
+      id: Number(input.dataset.combinedTotalId),
+      totalWithdrawn: input.value,
+    }));
+  submitButton.disabled = true;
+  submitButton.textContent = "Saving combined withdrawal…";
+  try {
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "withdrawCombinedDeposits",
+        deposits,
+        transactionDate: form.get("transactionDate"),
+        withdrawalPlan: form.get("withdrawalPlan"),
+        destinationAccountId: elements.combineWithdrawDestination.value,
+      }),
+    });
+    const result = await readApiResponse(response);
+    if (!response.ok) throw new Error(result.error || "The combined withdrawal could not be completed.");
+    state.combinedDepositIds = [];
+    elements.combineWithdrawDialog.close();
+    showToast(`${result.withdrawalCount} withdrawals saved as one transaction.`);
+    await loadData();
+  } catch (error) {
+    elements.combineWithdrawError.textContent = error.message;
+    elements.combineWithdrawError.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+    submitButton.innerHTML = 'Confirm combined withdrawal <span aria-hidden="true">→</span>';
   }
 }
 
@@ -748,10 +955,9 @@ function eligibleMaturityAccounts(sourceAccount) {
   );
 }
 
-function updateDepositDestinationChoices() {
-  const sourceAccount = state.accounts.find((account) =>
-    String(account.id) === elements.depositAccountSelect.value);
+function updateDepositFundingChoices(sourceAccount) {
   const destinations = eligibleMaturityAccounts(sourceAccount);
+  const previous = elements.depositFundingSelect.value;
   elements.depositFundingSelect.replaceChildren(
     new Option(destinations.length ? "Choose an account…" : "No matching chequing or savings account", ""),
   );
@@ -760,12 +966,19 @@ function updateDepositDestinationChoices() {
       new Option(depositAccountOptionLabel(account), String(account.id)),
     );
   });
+  if (destinations.some((account) => String(account.id) === previous)) {
+    elements.depositFundingSelect.value = previous;
+  }
   elements.depositFundingNote.textContent = sourceAccount
     ? destinations.length
       ? "Only this holder's chequing or savings accounts at the selected bank are listed."
       : "No eligible account was found for this holder and bank."
     : "Choose the deposit account first.";
+}
 
+function updateDepositPayoutChoices(sourceAccount) {
+  const destinations = eligibleMaturityAccounts(sourceAccount);
+  const previous = elements.depositDestinationSelect.value;
   elements.depositDestinationSelect.replaceChildren(
     new Option(destinations.length ? "Choose an account…" : "No matching chequing or savings account", ""),
   );
@@ -774,11 +987,37 @@ function updateDepositDestinationChoices() {
       new Option(depositAccountOptionLabel(account), String(account.id)),
     );
   });
+  if (destinations.some((account) => String(account.id) === previous)) {
+    elements.depositDestinationSelect.value = previous;
+  }
   elements.depositDestinationNote.textContent = sourceAccount
     ? destinations.length
       ? "Only this holder's chequing or savings accounts at the selected bank are listed."
       : "No eligible account was found for this holder and bank."
     : "Choose the deposit account first.";
+}
+
+function updateDepositAssetFields() {
+  const sourceAccount = state.accounts.find((account) =>
+    String(account.id) === elements.depositAccountSelect.value);
+  const isSecurity = isSecurityStockAccount(sourceAccount);
+  const maturityFields = [
+    [elements.depositInterestRateField, elements.depositForm.elements.namedItem("interestRate")],
+    [elements.depositMaturityDateField, elements.depositForm.elements.namedItem("maturityDate")],
+    [elements.depositProjectedValueField, elements.depositForm.elements.namedItem("projectedMaturityValue")],
+    [elements.depositMaturityInstructionField, elements.depositMaturityInstruction],
+  ];
+  maturityFields.forEach(([field, input]) => {
+    field.hidden = isSecurity;
+    input.required = !isSecurity;
+  });
+  if (isSecurity) {
+    elements.depositMaturityInstruction.value = "";
+    elements.depositDestinationField.hidden = true;
+    elements.depositDestinationSelect.required = false;
+    elements.depositDestinationSelect.value = "";
+    elements.depositDestinationNote.textContent = "";
+  }
 }
 
 function updateDepositMaturityFields() {
@@ -787,7 +1026,9 @@ function updateDepositMaturityFields() {
   elements.depositDestinationField.hidden = !needsDestination;
   elements.depositDestinationSelect.required = needsDestination;
   if (needsDestination) {
-    updateDepositDestinationChoices();
+    const sourceAccount = state.accounts.find((account) =>
+      String(account.id) === elements.depositAccountSelect.value);
+    updateDepositPayoutChoices(sourceAccount);
   } else {
     elements.depositDestinationSelect.value = "";
   }
@@ -815,7 +1056,8 @@ function openDepositForm() {
   });
   elements.depositForm.elements.namedItem("issueDate").value = localDateInput();
   updateDepositFrequencyField();
-  updateDepositDestinationChoices();
+  updateDepositFundingChoices(null);
+  updateDepositAssetFields();
   updateDepositMaturityFields();
   if (!state.accounts.length) {
     elements.depositFormError.textContent = "Add a bank account before adding a deposit.";
@@ -843,7 +1085,7 @@ async function submitDeposit(event) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "createDeposit",
-        gic: form.get("gic"),
+        certificateNumber: form.get("certificateNumber"),
         gicType: form.get("gicType"),
         paymentFrequency,
         interestRate: form.get("interestRate"),
@@ -854,7 +1096,7 @@ async function submitDeposit(event) {
         redeemable: form.get("redeemable") === "true",
         accountId: form.get("accountId"),
         fundingAccountId: form.get("fundingAccountId"),
-        currentMaturityInstructions: maturityInstructions,
+        currentMaturityInstructions: form.get("currentMaturityInstructions") || null,
         depositedToBankAccount: maturityInstructions ===
           "Deposit both Principal and Interest into my CIBC account"
           ? form.get("depositedToBankAccount")
@@ -954,6 +1196,12 @@ function showCategory(category) {
 }
 
 Object.values(tableConfigs).forEach(initializeTable);
+document.querySelectorAll("[data-clear-filters]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const config = tableConfigs[button.dataset.clearFilters];
+    if (config) clearTableFilters(config);
+  });
+});
 showCategory(window.location.hash.slice(1));
 window.addEventListener("hashchange", () => showCategory(window.location.hash.slice(1)));
 document.querySelector("#refresh-button").addEventListener("click", loadData);
@@ -971,12 +1219,43 @@ elements.depositBody.addEventListener("click", (event) => {
   const deposit = state.deposits.find((entry) => String(entry.id) === withdrawButton.dataset.withdrawId);
   if (deposit) openWithdrawal(deposit);
 });
+elements.depositBody.addEventListener("change", (event) => {
+  const checkbox = event.target.closest("[data-combine-id]");
+  if (!checkbox) return;
+  const deposit = state.deposits.find((entry) => String(entry.id) === checkbox.dataset.combineId);
+  if (!deposit) return;
+  if (checkbox.checked) {
+    const selectedDeposit = state.deposits.find((entry) =>
+      Number(entry.id) === state.combinedDepositIds[0]);
+    if (selectedDeposit &&
+        String(selectedDeposit["ACCOUNT ID"]) !== String(deposit["ACCOUNT ID"])) {
+      checkbox.checked = false;
+      showToast("Combined withdrawals must use deposits under the same account.", true);
+      return;
+    }
+    if (!state.combinedDepositIds.includes(Number(deposit.id))) {
+      state.combinedDepositIds.push(Number(deposit.id));
+    }
+  } else {
+    state.combinedDepositIds = state.combinedDepositIds
+      .filter((id) => id !== Number(deposit.id));
+  }
+  renderTable(tableConfigs.deposits);
+  updateCombinedWithdrawalButton();
+});
+document.querySelector("#combine-withdrawals-button").addEventListener("click", openCombinedWithdrawal);
 elements.withdrawForm.addEventListener("submit", submitWithdrawal);
 elements.withdrawalType.forEach((input) => input.addEventListener("change", updateWithdrawalForm));
 document.querySelector("#close-withdraw-dialog").addEventListener("click", () => elements.withdrawDialog.close());
 document.querySelector("#cancel-withdrawal").addEventListener("click", () => elements.withdrawDialog.close());
 elements.withdrawDialog.addEventListener("click", (event) => {
   if (event.target === elements.withdrawDialog) elements.withdrawDialog.close();
+});
+elements.combineWithdrawForm.addEventListener("submit", submitCombinedWithdrawal);
+document.querySelector("#close-combine-withdraw-dialog").addEventListener("click", () => elements.combineWithdrawDialog.close());
+document.querySelector("#cancel-combine-withdrawal").addEventListener("click", () => elements.combineWithdrawDialog.close());
+elements.combineWithdrawDialog.addEventListener("click", (event) => {
+  if (event.target === elements.combineWithdrawDialog) elements.combineWithdrawDialog.close();
 });
 elements.form.addEventListener("submit", submitRenewal);
 document.querySelector("#add-account-button").addEventListener("click", openAccountForm);
@@ -998,7 +1277,13 @@ document.querySelectorAll(".nav-link[data-category]").forEach((link) => {
 
 document.querySelector("#add-deposit-button").addEventListener("click", openDepositForm);
 elements.depositForm.addEventListener("submit", submitDeposit);
-elements.depositAccountSelect.addEventListener("change", updateDepositDestinationChoices);
+elements.depositAccountSelect.addEventListener("change", () => {
+  const sourceAccount = state.accounts.find((account) =>
+    String(account.id) === elements.depositAccountSelect.value);
+  updateDepositFundingChoices(sourceAccount);
+  updateDepositAssetFields();
+  updateDepositMaturityFields();
+});
 elements.depositMaturityInstruction.addEventListener("change", updateDepositMaturityFields);
 elements.depositFrequencySelect.addEventListener("change", updateDepositFrequencyField);
 document.querySelector("#close-deposit-dialog").addEventListener("click", () => elements.depositDialog.close());

@@ -30,6 +30,7 @@ Module._load = function (request, parent, isMain) {
         };
         sql.transaction = async (queries) => {
           transactionQueries = queries;
+          if (sqlError) throw sqlError;
           return transactionResponse;
         };
         return sql;
@@ -69,7 +70,7 @@ function renewalInput(overrides = {}) {
 function depositInput(overrides = {}) {
   return {
     action: "createDeposit",
-    gic: "620504491",
+    certificateNumber: "620504491",
     gicType: "CIBC Bonus Rate RRSP GIC",
     paymentFrequency: "At Maturity",
     interestRate: "4.15",
@@ -96,6 +97,8 @@ test("deposit creation saves account ids and records the funding outcome", async
   assert.deepEqual(JSON.parse(response.body), { depositId: 64, transactionId: 72 });
   assert.equal(sqlQueries.length, 1);
   assert.match(sqlQueries[0].text, /INSERT INTO "FINANCE"\."DEPOSIT"/);
+  assert.match(sqlQueries[0].text, /"CERTIFICATE NUMBER"/);
+  assert.match(sqlQueries[0].text, /security\/stock/);
   assert.match(sqlQueries[0].text, /deposit_account\.id/);
   assert.match(sqlQueries[0].text, /"ACCOUNT ID"/);
   assert.match(sqlQueries[0].text, /"DEPOSITED TO BANK ACCOUNT"/);
@@ -119,6 +122,26 @@ test("deposit creation saves account ids and records the funding outcome", async
   assert.ok(sqlQueries[0].values.includes("2489.91"));
   assert.ok(sqlQueries[0].values.includes("At Maturity"));
   assert.ok(sqlQueries[0].values.includes(false));
+});
+
+test("security holdings can be added without interest or maturity values", async () => {
+  sqlResponse = [{ depositId: 66, transactionId: 74 }];
+  sqlQueries = [];
+
+  const response = await handler(event(depositInput({
+    certificateNumber: "VFV",
+    gicType: "Vanguard S&P 500 ETF",
+    interestRate: "",
+    maturityDate: "",
+    projectedMaturityValue: "",
+    currentMaturityInstructions: null,
+    depositedToBankAccount: null,
+  })));
+
+  assert.equal(response.statusCode, 201);
+  assert.match(sqlQueries[0].text, /is_security/);
+  assert.match(sqlQueries[0].text, /NOT deposit_account\.is_security/);
+  assert.ok(sqlQueries[0].values.includes(null));
 });
 
 test("deposit creation validates and records a same-holder payout account id", async () => {
@@ -213,6 +236,8 @@ test("renewal atomically inserts the new deposit and linked withdrawal", async (
   const renewalSql = transactionQueries[1].text;
   assert.match(renewalSql, /INSERT INTO "FINANCE"\."DEPOSIT"/);
   assert.match(renewalSql, /INSERT INTO "FINANCE"\."WITHDRAWL"/);
+  assert.match(renewalSql, /INSERT INTO "FINANCE"\."DEPOSIT" \(\s*"CERTIFICATE NUMBER"/);
+  assert.match(renewalSql, /INSERT INTO "FINANCE"\."WITHDRAWL" \(\s*"GIC"/);
   assert.match(renewalSql, /'Automatic renewal'/);
   assert.match(renewalSql, /"PRINCIPAL WITHDRAWN"/);
   assert.match(renewalSql, /"TOTAL WITHDRAWN"/);
@@ -278,6 +303,8 @@ test("partial withdrawal records the amounts and creates the proportional remain
   assert.match(transactionQueries[0].text, /pg_advisory_xact_lock/);
   const withdrawalSql = transactionQueries[1].text;
   assert.match(withdrawalSql, /"PARTIAL REDEEM INDICATOR"/);
+  assert.match(withdrawalSql, /INSERT INTO "FINANCE"\."WITHDRAWL" \(\s*"GIC"/);
+  assert.match(withdrawalSql, /INSERT INTO "FINANCE"\."DEPOSIT" \(\s*"CERTIFICATE NUMBER"/);
   assert.match(withdrawalSql, /"PRINCIPAL WITHDRAWN"/);
   assert.match(withdrawalSql, /"TOTAL WITHDRAWN"/);
   assert.match(withdrawalSql, /"WITHDRAWAL PLAN"/);
@@ -294,6 +321,8 @@ test("partial withdrawal records the amounts and creates the proportional remain
   assert.match(withdrawalSql, /%credit card%/);
   assert.match(withdrawalSql, /destination_account\."ACCOUNT HOLDER"/);
   assert.match(withdrawalSql, /destination_account\."BANK NAME"/);
+  assert.match(withdrawalSql, /source_account\."TYPE".*RRSP/s);
+  assert.match(withdrawalSql, /d\."GIC TYPE".*RRSP/s);
   assert.match(withdrawalSql, /ROUND\(/);
   assert.match(withdrawalSql, /source\."PROJECTED MATURITY VALUE"/);
   assert.match(withdrawalSql, /source\."PRINCIPAL VALUE" -/);
@@ -322,6 +351,66 @@ test("full withdrawal records the full principal and does not create a remainder
   assert.match(transactionQueries[1].text, /WHERE .*boolean/);
 });
 
+test("combined full withdrawals write one row per deposit and one summed transaction", async () => {
+  transactionResponse = [[], [], [{ transactionId: 88, withdrawalCount: 2 }]];
+  transactionQueries = null;
+
+  const response = await handler(event({
+    action: "withdrawCombinedDeposits",
+    deposits: [
+      { id: 15, totalWithdrawn: "1050.00" },
+      { id: 16, totalWithdrawn: "520.00" },
+    ],
+    transactionDate: "2026-03-01",
+    withdrawalPlan: "HBP",
+    destinationAccountId: "3",
+  }));
+
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(JSON.parse(response.body), {
+    withdrawalCount: 2,
+    transactionId: 88,
+  });
+  assert.equal(transactionQueries.length, 3);
+  assert.deepEqual(transactionQueries.slice(0, 2).map((query) => query.values), [
+    [73104, 15],
+    [73104, 16],
+  ]);
+  const combinedSql = transactionQueries[2].text;
+  assert.match(combinedSql, /jsonb_to_recordset/);
+  assert.match(combinedSql, /INSERT INTO "FINANCE"\."WITHDRAWL"/);
+  assert.match(combinedSql, /INSERT INTO "FINANCE"\."WITHDRAWL" \(\s*"GIC"/);
+  assert.match(combinedSql, /source\."PRINCIPAL VALUE"/);
+  assert.match(combinedSql, /false,/);
+  assert.match(combinedSql, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
+  assert.match(combinedSql, /SUM\(new_withdrawals\."TOTAL WITHDRAWN"\)/);
+  assert.match(combinedSql, /'Income'/);
+  assert.match(combinedSql, /'Account-to-account transfer'/);
+  assert.match(combinedSql, /GROUP BY source\."ACCOUNT ID"/);
+  assert.match(combinedSql, /HAVING COUNT\(\*\) = \(SELECT COUNT\(\*\) FROM requested\)/);
+  assert.match(combinedSql, /COUNT\(DISTINCT source\."CERTIFICATE NUMBER"\) = COUNT\(\*\)/);
+  assert.ok(transactionQueries[2].values.some((value) =>
+    typeof value === "string" && value.includes('"totalWithdrawn":"1050.00"')));
+  assert.ok(transactionQueries[2].values.some((value) =>
+    typeof value === "string" && value.includes('"totalWithdrawn":"520.00"')));
+  assert.ok(transactionQueries[2].values.includes("HBP"));
+});
+
+test("combined withdrawal accepts only full withdrawal input for multiple unique deposits", async () => {
+  transactionQueries = null;
+
+  const response = await handler(event({
+    action: "withdrawCombinedDeposits",
+    deposits: [{ id: 15, totalWithdrawn: "100.00" }],
+    transactionDate: "2026-03-01",
+    destinationAccountId: 3,
+  }));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /between 2 and 50/);
+  assert.equal(transactionQueries, null);
+});
+
 test("withdrawal requires a plan for a non-redeemable deposit", async () => {
   transactionQueries = null;
 
@@ -329,6 +418,19 @@ test("withdrawal requires a plan for a non-redeemable deposit", async () => {
 
   assert.equal(response.statusCode, 400);
   assert.match(JSON.parse(response.body).error, /withdrawal plan/);
+  assert.equal(transactionQueries, null);
+});
+
+test("withdrawal requires a plan for RRSP deposits even when redeemable", async () => {
+  transactionQueries = null;
+
+  const response = await handler(event(withdrawalInput({
+    redeemable: true,
+    gicType: "Redeemable RRSP GIC",
+  })));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /RRSP or non-redeemable/);
   assert.equal(transactionQueries, null);
 });
 
@@ -402,6 +504,7 @@ test("finance overview reads accounts, deposits, withdrawals, and transactions",
   assert.match(sqlQueries[2].text, /account_holder/);
   assert.match(sqlQueries[1].text, /has_partial_withdrawal/);
   assert.match(sqlQueries[2].text, /"TOTAL WITHDRAWN"/);
+  assert.match(sqlQueries[2].text, /d\."CERTIFICATE NUMBER" AS certificate_number/);
   assert.match(sqlQueries[3].text, /"FINANCE"\."TRANSACTIONS"/);
   assert.match(sqlQueries[3].text, /"ACCOUNT ID"/);
   assert.match(sqlQueries[3].text, /"CATEGORY"/);
@@ -427,7 +530,7 @@ test("joint account creation inserts one record for each holder with shared acco
       "INITIAL BALANCE": "0.01",
     },
   ];
-  sqlResponse = accounts;
+  transactionResponse = [[], accounts];
   sqlQueries = [];
 
   const response = await handler(event({
@@ -445,15 +548,17 @@ test("joint account creation inserts one record for each holder with shared acco
 
   assert.equal(response.statusCode, 201);
   assert.deepEqual(JSON.parse(response.body), { accounts });
-  assert.equal(sqlQueries.length, 1);
-  assert.match(sqlQueries[0].text, /INSERT INTO "FINANCE"\."ACCOUNT"/);
-  assert.match(sqlQueries[0].text, /UNION ALL/);
-  assert.match(sqlQueries[0].text, /FROM holders/);
-  assert.match(sqlQueries[0].text, /"ACCOUNT HOLDER"/);
-  assert.match(sqlQueries[0].text, /"BANK NAME"/);
-  assert.match(sqlQueries[0].text, /"JOINT ACCOUNT"/);
-  assert.match(sqlQueries[0].text, /"INITIAL BALANCE"/);
-  assert.deepEqual(sqlQueries[0].values, [
+  assert.equal(transactionQueries.length, 2);
+  assert.match(transactionQueries[0].text, /pg_advisory_xact_lock/);
+  assert.match(transactionQueries[1].text, /INSERT INTO "FINANCE"\."ACCOUNT"/);
+  assert.match(transactionQueries[1].text, /UNION ALL/);
+  assert.match(transactionQueries[1].text, /FROM holders/);
+  assert.match(transactionQueries[1].text, /WHERE NOT EXISTS/);
+  assert.match(transactionQueries[1].text, /"ACCOUNT HOLDER"/);
+  assert.match(transactionQueries[1].text, /"BANK NAME"/);
+  assert.match(transactionQueries[1].text, /"JOINT ACCOUNT"/);
+  assert.match(transactionQueries[1].text, /"INITIAL BALANCE"/);
+  assert.deepEqual(transactionQueries[1].values, [
     "Alex Example",
     "Sam Example",
     true,
@@ -464,6 +569,8 @@ test("joint account creation inserts one record for each holder with shared acco
     "CIBC",
     true,
     "0.01",
+    "CIBC",
+    "12345678",
   ]);
 });
 
@@ -488,7 +595,7 @@ test("joint account creation requires a second holder name", async () => {
 
 test("non-joint account creation inserts only the primary holder", async () => {
   const account = { id: 14, "ACCOUNT HOLDER": "Alex Example", "JOINT ACCOUNT": false };
-  sqlResponse = [account];
+  transactionResponse = [[], [account]];
   sqlQueries = [];
 
   const response = await handler(event({
@@ -504,8 +611,26 @@ test("non-joint account creation inserts only the primary holder", async () => {
 
   assert.equal(response.statusCode, 201);
   assert.deepEqual(JSON.parse(response.body), { accounts: [account] });
-  assert.ok(sqlQueries[0].values.includes(false));
-  assert.ok(sqlQueries[0].values.includes("100.00"));
+  assert.ok(transactionQueries[1].values.includes(false));
+  assert.ok(transactionQueries[1].values.includes("100.00"));
+});
+
+test("account creation rejects a duplicate bank account number", async () => {
+  transactionResponse = [[], []];
+  const response = await handler(event({
+    action: "createAccount",
+    accountHolder: "Alex Example",
+    bankName: "CIBC",
+    institutionNumber: "010",
+    accountNumber: "12345678",
+    type: "Chequing",
+    jointAccount: false,
+    initialBalance: "100.00",
+  }));
+
+  assert.equal(response.statusCode, 409);
+  assert.match(JSON.parse(response.body).error, /already exists/);
+  assert.match(transactionQueries[1].text, /existing\."ACCOUNT NUMBER"/);
 });
 
 test("account creation validates required details before inserting", async () => {
@@ -529,6 +654,7 @@ test("account creation validates required details before inserting", async () =>
 
 test("missing account detail columns report the required Neon migration", async () => {
   sqlError = Object.assign(new Error('column "ACCOUNT HOLDER" does not exist'), { code: "42703" });
+  transactionResponse = [];
   const response = await handler(event({
     action: "createAccount",
     accountHolder: "Alex Example",
@@ -550,6 +676,7 @@ test("not-null database errors identify the required account column", async () =
     new Error('null value in column "TRANSIT NUMBER" of relation "ACCOUNT" violates not-null constraint'),
     { code: "23502" },
   );
+  transactionResponse = [];
   const response = await handler(event({
     action: "createAccount",
     accountHolder: "Alex Example",

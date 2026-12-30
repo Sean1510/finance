@@ -2,6 +2,7 @@ const { neon } = require("@neondatabase/serverless");
 const { getAuthConfig, isAuthenticated } = require("./auth-utils");
 
 const LOCK_NAMESPACE = 73104;
+const ACCOUNT_LOCK_NAMESPACE = 73105;
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
 const CIBC_DEPOSIT_INSTRUCTION = "Deposit both Principal and Interest into my CIBC account";
 const DEPOSIT_INSTRUCTIONS = [
@@ -129,7 +130,7 @@ async function listFinance(sql) {
         w."PRINCIPAL WITHDRAWN",
         w."TOTAL WITHDRAWN",
         w."WITHDRAWAL PLAN",
-        d."GIC" AS certificate_number,
+        d."CERTIFICATE NUMBER" AS certificate_number,
         d."GIC TYPE" AS certificate_type,
         a."INSTITUTION NUMBER" AS institution_number,
         a."BANK NAME" AS bank_name,
@@ -198,7 +199,17 @@ async function createAccount(sql, body) {
   }
 
   try {
-    const accounts = await sql`
+    const [, accounts] = await sql.transaction([
+      sql`
+        SELECT pg_advisory_xact_lock(
+          ${ACCOUNT_LOCK_NAMESPACE},
+          hashtext(
+            LOWER(BTRIM(${values.bankName})) || ':' ||
+            LOWER(BTRIM(${values.accountNumber}))
+          )
+        )
+      `,
+      sql`
       WITH holders(name) AS (
         SELECT ${values.accountHolder}::text
         UNION ALL
@@ -225,6 +236,13 @@ async function createAccount(sql, body) {
         ${body.jointAccount},
         ${values.initialBalance}::numeric
       FROM holders
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM "FINANCE"."ACCOUNT" AS existing
+        WHERE LOWER(BTRIM(existing."BANK NAME")) = LOWER(BTRIM(${values.bankName}))
+          AND LOWER(BTRIM(existing."ACCOUNT NUMBER"::text)) =
+              LOWER(BTRIM(${values.accountNumber}))
+      )
       RETURNING
         id,
         "INSTITUTION NUMBER",
@@ -235,7 +253,13 @@ async function createAccount(sql, body) {
         "BANK NAME",
         "JOINT ACCOUNT",
         "INITIAL BALANCE"
-    `;
+      `,
+    ]);
+    if (!accounts.length) {
+      return respond(409, {
+        error: "An account with this bank and account number already exists.",
+      });
+    }
     return respond(201, { accounts });
   } catch (error) {
     console.error("Could not create account", error);
@@ -244,18 +268,23 @@ async function createAccount(sql, body) {
 }
 
 async function createDeposit(sql, body) {
-  const certificate = body.gic;
+  const certificate = body.certificateNumber;
   const certificateType = body.gicType;
   const paymentFrequency = body.paymentFrequency;
-  const interestRate = body.interestRate;
-  const maturityDate = body.maturityDate;
+  const interestRate = body.interestRate === "" || body.interestRate === undefined ||
+    body.interestRate === null ? null : body.interestRate;
+  const maturityDate = body.maturityDate === "" || body.maturityDate === undefined ||
+    body.maturityDate === null ? null : body.maturityDate;
   const principal = body.principalValue;
-  const projected = body.projectedMaturityValue;
+  const projected = body.projectedMaturityValue === "" ||
+    body.projectedMaturityValue === undefined || body.projectedMaturityValue === null
+    ? null
+    : body.projectedMaturityValue;
   const redeemable = body.redeemable;
   const accountId = Number(body.accountId);
   const fundingInput = body.fundingAccountId;
   const fundingAccountId = Number(fundingInput);
-  const maturityInstructions = body.currentMaturityInstructions;
+  const maturityInstructions = body.currentMaturityInstructions || null;
   const issueDate = body.issueDate;
   const destinationInput = body.depositedToBankAccount;
 
@@ -268,17 +297,19 @@ async function createDeposit(sql, body) {
   if (typeof paymentFrequency !== "string" || !paymentFrequency.trim() || paymentFrequency.trim().length > 50) {
     return respond(400, { error: "Enter a payment frequency (up to 50 characters)." });
   }
-  if (!validAmount(interestRate, { allowZero: true }) || Number(interestRate) > 100) {
+  if (interestRate !== null &&
+      (!validAmount(interestRate, { allowZero: true }) || Number(interestRate) > 100)) {
     return respond(400, { error: "Enter an interest rate from 0 to 100, with up to two decimal places." });
   }
-  if (!validDate(maturityDate) || !validDate(issueDate)) {
+  if (!validDate(issueDate) || (maturityDate !== null && !validDate(maturityDate))) {
     return respond(400, { error: "Enter valid issue and maturity dates." });
   }
-  if (maturityDate <= issueDate) {
+  if (maturityDate !== null && maturityDate <= issueDate) {
     return respond(400, { error: "The maturity date must be after the issue date." });
   }
-  if (!validAmount(principal) || !validAmount(projected, { allowZero: true })) {
-    return respond(400, { error: "Enter a positive principal and a non-negative projected maturity value, each with up to two decimal places." });
+  if (!validAmount(principal) ||
+      (projected !== null && !validAmount(projected, { allowZero: true }))) {
+    return respond(400, { error: "Enter a positive principal and, when provided, a non-negative projected maturity value, each with up to two decimal places." });
   }
   if (typeof redeemable !== "boolean") {
     return respond(400, { error: "Choose whether this deposit is redeemable." });
@@ -289,7 +320,7 @@ async function createDeposit(sql, body) {
   if (!Number.isSafeInteger(fundingAccountId) || fundingAccountId < 1) {
     return respond(400, { error: "Choose a chequing or savings account to fund this deposit." });
   }
-  if (!DEPOSIT_INSTRUCTIONS.includes(maturityInstructions)) {
+  if (maturityInstructions !== null && !DEPOSIT_INSTRUCTIONS.includes(maturityInstructions)) {
     return respond(400, { error: "Choose a valid current maturity instruction." });
   }
 
@@ -309,7 +340,12 @@ async function createDeposit(sql, body) {
   try {
     const result = await sql`
       WITH deposit_account AS MATERIALIZED (
-        SELECT id, "ACCOUNT HOLDER", "BANK NAME"
+        SELECT
+          id,
+          "ACCOUNT HOLDER",
+          "BANK NAME",
+          "TYPE",
+          LOWER(BTRIM("TYPE")) ~ '^security/stock([[:space:]]*-[[:space:]]*|$)' AS is_security
         FROM "FINANCE"."ACCOUNT"
         WHERE id = ${accountId}
       ),
@@ -345,7 +381,7 @@ async function createDeposit(sql, body) {
       ),
       created AS (
         INSERT INTO "FINANCE"."DEPOSIT" (
-          "GIC",
+          "CERTIFICATE NUMBER",
           "GIC TYPE",
           "PAYMENT FREQUENCY",
           "INTEREST RATE",
@@ -374,7 +410,25 @@ async function createDeposit(sql, body) {
         FROM deposit_account
         CROSS JOIN funding_account
         LEFT JOIN destination_account ON true
-        WHERE NOT ${needsDestination}::boolean OR destination_account.id IS NOT NULL
+        WHERE (
+          (
+            deposit_account.is_security
+            AND ${maturityInstructions}::text IS NULL
+            AND ${destinationInput ?? null}::text IS NULL
+          )
+          OR (
+            NOT deposit_account.is_security
+            AND ${interestRate}::numeric IS NOT NULL
+            AND ${maturityDate}::date IS NOT NULL
+            AND ${projected}::numeric IS NOT NULL
+            AND (
+              ${maturityInstructions}::text = ${DEPOSIT_INSTRUCTIONS[0]}
+              OR ${maturityInstructions}::text = ${DEPOSIT_INSTRUCTIONS[1]}
+            )
+            AND ${maturityDate}::date > ${issueDate}::date
+            AND (NOT ${needsDestination}::boolean OR destination_account.id IS NOT NULL)
+          )
+        )
         RETURNING id
       ),
       funding_transaction AS (
@@ -403,7 +457,7 @@ async function createDeposit(sql, body) {
 
     if (!result[0]) {
       return respond(409, {
-        error: "The selected account or deposited-to account could not be matched. Choose a valid ACCOUNT row and, when needed, a same-holder chequing or savings account at the same bank.",
+        error: "The selected account, funding account, required maturity details, or payout account could not be validated. Security/Stock accounts may omit maturity-only details; other accounts need them.",
       });
     }
 
@@ -417,7 +471,7 @@ async function createDeposit(sql, body) {
       ? ` (SQLSTATE ${error.code})`
       : "";
     return respond(500, {
-      error: `The deposit could not be saved${sqlState}. Check the FINANCE.DEPOSIT columns and database permissions.`,
+      error: `The deposit could not be saved${sqlState}. Run db/migrations/004_deposit_certificate_and_securities.sql and check the FINANCE.DEPOSIT columns and database permissions.`,
     });
   }
 }
@@ -465,7 +519,7 @@ async function renewDeposit(sql, body) {
         ),
         new_deposit AS (
           INSERT INTO "FINANCE"."DEPOSIT" (
-            "GIC",
+            "CERTIFICATE NUMBER",
             "GIC TYPE",
             "PAYMENT FREQUENCY",
             "INTEREST RATE",
@@ -479,7 +533,7 @@ async function renewDeposit(sql, body) {
             "ISSUE DATE"
           )
           SELECT
-            COALESCE(NULLIF(${certificate ?? ""}, ''), source."GIC"),
+            COALESCE(NULLIF(${certificate ?? ""}, ''), source."CERTIFICATE NUMBER"),
             source."GIC TYPE",
             source."PAYMENT FREQUENCY",
             ${rate}::numeric,
@@ -572,8 +626,10 @@ async function withdrawDeposit(sql, body) {
   if (body.redeemable !== null && typeof body.redeemable !== "boolean") {
     return respond(400, { error: "Deposit redeemability could not be verified. Refresh the page and try again." });
   }
-  if (body.redeemable !== true && !trimmedPlan) {
-    return respond(400, { error: "Enter the withdrawal plan for this non-redeemable deposit." });
+  const clientIdentifiesRrsp = [body.accountType, body.gicType]
+    .some((value) => typeof value === "string" && /rrsp/i.test(value));
+  if ((body.redeemable !== true || clientIdentifiesRrsp) && !trimmedPlan) {
+    return respond(400, { error: "Enter the withdrawal plan for this RRSP or non-redeemable deposit." });
   }
 
   try {
@@ -584,7 +640,8 @@ async function withdrawDeposit(sql, body) {
           SELECT
             d.*,
             source_account."ACCOUNT HOLDER" AS source_account_holder,
-            source_account."BANK NAME" AS source_bank_name
+            source_account."BANK NAME" AS source_bank_name,
+            source_account."TYPE" AS source_account_type
           FROM "FINANCE"."DEPOSIT" AS d
           LEFT JOIN "FINANCE"."ACCOUNT" AS source_account
             ON source_account.id = d."ACCOUNT ID"
@@ -599,7 +656,14 @@ async function withdrawDeposit(sql, body) {
               OR
               (NOT ${isPartial}::boolean AND ${principal}::numeric = d."PRINCIPAL VALUE")
             )
-            AND (d."REDEEMABLE" IS TRUE OR NULLIF(${trimmedPlan}, '') IS NOT NULL)
+            AND (
+              (
+                d."REDEEMABLE" IS TRUE
+                AND UPPER(COALESCE(source_account."TYPE", '')) NOT LIKE '%RRSP%'
+                AND UPPER(COALESCE(d."GIC TYPE", '')) NOT LIKE '%RRSP%'
+              )
+              OR NULLIF(${trimmedPlan}, '') IS NOT NULL
+            )
         ),
         destination AS MATERIALIZED (
           SELECT destination_account.id
@@ -613,7 +677,11 @@ async function withdrawDeposit(sql, body) {
             )
             OR (
               source."DEPOSITED TO BANK ACCOUNT" IS NULL
-              AND LOWER(BTRIM(destination_account."TYPE")) LIKE '%chequing%'
+              AND (
+                LOWER(BTRIM(destination_account."TYPE")) LIKE '%chequing%'
+                OR LOWER(BTRIM(destination_account."TYPE")) LIKE '%checking%'
+                OR LOWER(BTRIM(destination_account."TYPE")) LIKE '%saving%'
+              )
               AND LOWER(BTRIM(destination_account."ACCOUNT HOLDER")) =
                   LOWER(BTRIM(source.source_account_holder))
               AND LOWER(BTRIM(destination_account."BANK NAME")) =
@@ -667,7 +735,7 @@ async function withdrawDeposit(sql, body) {
         ),
         remaining_deposit AS (
           INSERT INTO "FINANCE"."DEPOSIT" (
-            "GIC",
+            "CERTIFICATE NUMBER",
             "GIC TYPE",
             "PAYMENT FREQUENCY",
             "INTEREST RATE",
@@ -681,7 +749,7 @@ async function withdrawDeposit(sql, body) {
             "ISSUE DATE"
           )
           SELECT
-            source."GIC",
+            source."CERTIFICATE NUMBER",
             source."GIC TYPE",
             source."PAYMENT FREQUENCY",
             source."INTEREST RATE",
@@ -737,6 +805,177 @@ async function withdrawDeposit(sql, body) {
   }
 }
 
+async function withdrawCombinedDeposits(sql, body) {
+  if (!Array.isArray(body.deposits) || body.deposits.length < 2 || body.deposits.length > 50) {
+    return respond(400, { error: "Select between 2 and 50 deposits to combine." });
+  }
+
+  const deposits = body.deposits.map((deposit) => ({
+    id: Number(deposit?.id),
+    totalWithdrawn: deposit?.totalWithdrawn,
+  }));
+  if (deposits.some(({ id, totalWithdrawn }) =>
+    !Number.isSafeInteger(id) || id < 1 || !validAmount(totalWithdrawn))) {
+    return respond(400, { error: "Each selected deposit needs a valid ID and positive total withdrawn amount." });
+  }
+  const ids = deposits.map(({ id }) => id);
+  if (new Set(ids).size !== ids.length) {
+    return respond(400, { error: "A deposit can only be included once." });
+  }
+
+  const transactionDate = body.transactionDate;
+  const plan = body.withdrawalPlan;
+  const destinationAccountId = Number(body.destinationAccountId);
+  if (!validDate(transactionDate)) {
+    return respond(400, { error: "Enter a valid withdrawal date." });
+  }
+  if (!Number.isSafeInteger(destinationAccountId) || destinationAccountId < 1) {
+    return respond(400, { error: "Choose a valid destination account." });
+  }
+  if (plan !== undefined && plan !== null &&
+      (typeof plan !== "string" || plan.trim().length > 120)) {
+    return respond(400, { error: "The withdrawal plan must be 120 characters or fewer." });
+  }
+
+  const trimmedPlan = typeof plan === "string" ? plan.trim() : "";
+  const locks = [...ids].sort((left, right) => left - right).map((id) =>
+    sql`SELECT pg_advisory_xact_lock(${LOCK_NAMESPACE}, ${id})`,
+  );
+  try {
+    const transactionResults = await sql.transaction([
+      ...locks,
+      sql`
+        WITH requested AS MATERIALIZED (
+          SELECT *
+          FROM jsonb_to_recordset(${JSON.stringify(deposits)}::jsonb)
+            AS requested(id integer, "totalWithdrawn" numeric)
+        ),
+        source AS MATERIALIZED (
+          SELECT
+            d.*,
+            account."ACCOUNT HOLDER" AS source_account_holder,
+            account."BANK NAME" AS source_bank_name,
+            request."totalWithdrawn" AS requested_total
+          FROM requested AS request
+          JOIN "FINANCE"."DEPOSIT" AS d ON d.id = request.id
+          JOIN "FINANCE"."ACCOUNT" AS account ON account.id = d."ACCOUNT ID"
+          WHERE NOT EXISTS (
+            SELECT 1
+            FROM "FINANCE"."WITHDRAWL" AS w
+            WHERE w."GIC" = d.id
+          )
+            AND (
+              (
+                d."REDEEMABLE" IS TRUE
+                AND UPPER(COALESCE(account."TYPE", '')) NOT LIKE '%RRSP%'
+                AND UPPER(COALESCE(d."GIC TYPE", '')) NOT LIKE '%RRSP%'
+              )
+              OR NULLIF(${trimmedPlan}, '') IS NOT NULL
+            )
+        ),
+        group_info AS MATERIALIZED (
+          SELECT
+            source."ACCOUNT ID" AS account_id,
+            MAX(source.source_account_holder) AS account_holder,
+            MAX(source.source_bank_name) AS bank_name,
+            MAX(source."DEPOSITED TO BANK ACCOUNT")
+              FILTER (WHERE source."DEPOSITED TO BANK ACCOUNT" IS NOT NULL) AS required_destination_id
+          FROM source
+          GROUP BY source."ACCOUNT ID"
+          HAVING COUNT(*) = (SELECT COUNT(*) FROM requested)
+            AND COUNT(DISTINCT source."CERTIFICATE NUMBER") = COUNT(*)
+            AND COUNT(DISTINCT source."DEPOSITED TO BANK ACCOUNT")
+              FILTER (WHERE source."DEPOSITED TO BANK ACCOUNT" IS NOT NULL) <= 1
+        ),
+        destination AS MATERIALIZED (
+          SELECT destination_account.id
+          FROM group_info
+          JOIN "FINANCE"."ACCOUNT" AS destination_account
+            ON destination_account.id = ${destinationAccountId}
+          WHERE (
+            group_info.required_destination_id IS NULL
+            OR group_info.required_destination_id::text = destination_account.id::text
+          )
+            AND LOWER(BTRIM(destination_account."ACCOUNT HOLDER")) =
+                LOWER(BTRIM(group_info.account_holder))
+            AND LOWER(BTRIM(destination_account."BANK NAME")) =
+                LOWER(BTRIM(group_info.bank_name))
+            AND (
+              LOWER(BTRIM(destination_account."TYPE")) LIKE '%chequing%'
+              OR LOWER(BTRIM(destination_account."TYPE")) LIKE '%checking%'
+              OR LOWER(BTRIM(destination_account."TYPE")) LIKE '%saving%'
+            )
+        ),
+        new_withdrawals AS (
+          INSERT INTO "FINANCE"."WITHDRAWL" (
+            "GIC",
+            "TRANSACTION DATE",
+            "PARTIAL REDEEM INDICATOR",
+            "PRINCIPAL WITHDRAWN",
+            "TOTAL WITHDRAWN",
+            "WITHDRAWAL PLAN"
+          )
+          SELECT
+            source.id,
+            ${transactionDate}::date,
+            false,
+            source."PRINCIPAL VALUE",
+            source.requested_total,
+            NULLIF(${trimmedPlan}, '')
+          FROM source
+          JOIN group_info ON group_info.account_id = source."ACCOUNT ID"
+          CROSS JOIN destination
+          RETURNING id, "TOTAL WITHDRAWN"
+        ),
+        new_transaction AS (
+          INSERT INTO "FINANCE"."TRANSACTIONS" (
+            "ACCOUNT ID",
+            "TRANSACTION DATE",
+            "AMOUNT",
+            "DIRECTION",
+            "CATEGORY"
+          )
+          SELECT
+            destination.id,
+            ${transactionDate}::date,
+            SUM(new_withdrawals."TOTAL WITHDRAWN"),
+            'Income',
+            'Account-to-account transfer'
+          FROM destination
+          CROSS JOIN new_withdrawals
+          GROUP BY destination.id
+          RETURNING id
+        )
+        SELECT
+          new_transaction.id AS "transactionId",
+          (SELECT COUNT(*) FROM new_withdrawals) AS "withdrawalCount"
+        FROM new_transaction
+      `,
+    ]);
+
+    const withdrawalResult = transactionResults[locks.length];
+    const created = withdrawalResult?.[0];
+    if (!created || Number(created.withdrawalCount) !== deposits.length) {
+      return respond(409, {
+        error: "These deposits cannot be combined. They must be open, have different certificate numbers, belong to the same account, and use one valid same-holder, same-bank chequing or savings destination.",
+      });
+    }
+
+    return respond(201, {
+      withdrawalCount: Number(created.withdrawalCount),
+      transactionId: created.transactionId,
+    });
+  } catch (error) {
+    console.error("Could not combine deposit withdrawals", error);
+    const sqlState = typeof error?.code === "string" && /^\d{5}$/.test(error.code)
+      ? ` (SQLSTATE ${error.code})`
+      : "";
+    return respond(500, {
+      error: `The combined withdrawal could not be saved${sqlState}. Check the WITHDRAWL and TRANSACTIONS migrations and database permissions.`,
+    });
+  }
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod !== "GET" && event.httpMethod !== "POST") {
     return respond(405, { error: "Method not allowed." });
@@ -778,6 +1017,9 @@ exports.handler = async (event) => {
     }
     if (body.action === "withdrawDeposit") {
       return await withdrawDeposit(sql, body);
+    }
+    if (body.action === "withdrawCombinedDeposits") {
+      return await withdrawCombinedDeposits(sql, body);
     }
     return await renewDeposit(sql, body);
   } catch (error) {

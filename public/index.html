@@ -89,6 +89,7 @@
               <div><p class="eyebrow">YOUR BANKING</p><h2 id="accounts-title">Accounts</h2></div>
               <div class="section-actions">
                 <span class="section-meta" id="accounts-meta"></span>
+                <button class="button-secondary" type="button" data-clear-filters="accounts">Clear filters</button>
                 <button class="button-primary add-account-button" id="add-account-button" type="button">+ Add account</button>
               </div>
             </div>
@@ -107,6 +108,8 @@
               <div><p class="eyebrow">GROWING YOUR MONEY</p><h2 id="deposits-title">Deposits</h2></div>
               <div class="section-actions">
                 <span class="section-meta" id="deposit-meta"></span>
+                <button class="button-secondary" type="button" data-clear-filters="deposits">Clear filters</button>
+                <button class="button-secondary" type="button" id="combine-withdrawals-button" disabled>Withdraw selected</button>
                 <button class="button-primary add-account-button" id="add-deposit-button" type="button">+ Add deposit</button>
               </div>
             </div>
@@ -123,7 +126,10 @@
           <section class="content-section withdrawals-section category-page" id="withdrawals" aria-labelledby="withdrawals-title" data-category-page="withdrawals" hidden>
             <div class="section-heading">
               <div><p class="eyebrow">MONEY MOVING OUT</p><h2 id="withdrawals-title">Withdrawals</h2></div>
-              <span class="section-meta" id="withdrawal-meta"></span>
+              <div class="section-actions">
+                <span class="section-meta" id="withdrawal-meta"></span>
+                <button class="button-secondary" type="button" data-clear-filters="withdrawals">Clear filters</button>
+              </div>
             </div>
             <div class="table-frame">
               <table class="filterable-table withdrawal-table">
@@ -138,7 +144,10 @@
           <section class="content-section transactions-section category-page" id="transactions" aria-labelledby="transactions-title" data-category-page="transactions" hidden>
             <div class="section-heading">
               <div><p class="eyebrow">EVERYDAY MONEY</p><h2 id="transactions-title">Transactions</h2></div>
-              <span class="section-meta" id="transaction-meta"></span>
+              <div class="section-actions">
+                <span class="section-meta" id="transaction-meta"></span>
+                <button class="button-secondary" type="button" data-clear-filters="transactions">Clear filters</button>
+              </div>
             </div>
             <div class="table-frame">
               <table class="filterable-table transactions-table">
@@ -215,8 +224,8 @@
             <small id="deposit-funding-note"></small>
           </label>
           <label class="form-field">
-            <span>Certificate number (GIC)</span>
-            <input name="gic" type="text" maxlength="100" required>
+            <span>Certificate number or ticker</span>
+            <input name="certificateNumber" type="text" maxlength="100" required>
           </label>
           <label class="form-field">
             <span>Deposit type</span>
@@ -237,7 +246,7 @@
             <span>Other payment frequency</span>
             <input name="paymentFrequencyOther" id="deposit-payment-frequency-other" type="text" maxlength="50" placeholder="Enter frequency">
           </label>
-          <label class="form-field">
+          <label class="form-field deposit-maturity-only-field" id="deposit-interest-rate-field">
             <span>Interest rate</span>
             <div class="input-suffix"><input name="interestRate" type="number" min="0" max="100" step="0.01" required><span>%</span></div>
           </label>
@@ -245,7 +254,7 @@
             <span>Issue date</span>
             <input name="issueDate" type="date" required>
           </label>
-          <label class="form-field">
+          <label class="form-field deposit-maturity-only-field" id="deposit-maturity-date-field">
             <span>Maturity date</span>
             <input name="maturityDate" type="date" required>
           </label>
@@ -253,7 +262,7 @@
             <span>Principal value</span>
             <div class="input-prefix"><span>$</span><input name="principalValue" type="number" min="0.01" step="0.01" required></div>
           </label>
-          <label class="form-field">
+          <label class="form-field deposit-maturity-only-field" id="deposit-projected-value-field">
             <span>Projected maturity value</span>
             <div class="input-prefix"><span>$</span><input name="projectedMaturityValue" type="number" min="0" step="0.01" required></div>
           </label>
@@ -265,7 +274,7 @@
               <option value="false">No</option>
             </select>
           </label>
-          <label class="form-field full-field">
+          <label class="form-field full-field deposit-maturity-only-field" id="deposit-maturity-instruction-field">
             <span>Current maturity instruction</span>
             <select name="currentMaturityInstructions" id="deposit-maturity-instruction" required>
               <option value="">Choose an instruction…</option>
@@ -325,14 +334,45 @@
             <small id="withdrawal-destination-note"></small>
           </label>
           <label class="form-field withdrawal-plan-field" id="withdrawal-plan-field" hidden>
-            <span>Withdrawal plan <small>Required for non-redeemable deposits</small></span>
+            <span>Withdrawal plan <small>Required for RRSPs and non-redeemable deposits</small></span>
             <input name="withdrawalPlan" type="text" maxlength="120" list="withdrawal-plan-suggestions" placeholder="e.g. HBP, LLP">
           </label>
         </div>
-        <div class="renewal-note" id="partial-withdrawal-note"><span aria-hidden="true">ⓘ</span><span>A new deposit record will hold the remaining principal. Its projected maturity value will be reduced proportionally.</span></div>
         <div class="dialog-actions">
           <button type="button" class="button-secondary" id="cancel-withdrawal">Cancel</button>
           <button type="submit" class="button-primary" id="submit-withdrawal">Confirm withdrawal <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="combine-withdraw-dialog" class="renew-dialog" aria-labelledby="combine-withdraw-title">
+      <form id="combine-withdraw-form">
+        <div class="dialog-heading">
+          <div class="dialog-icon" aria-hidden="true">↗</div>
+          <button class="dialog-close" type="button" id="close-combine-withdraw-dialog" aria-label="Close combined withdrawal form">×</button>
+          <p class="eyebrow">COMBINED FULL WITHDRAWAL</p>
+          <h2 id="combine-withdraw-title">Withdraw selected deposits</h2>
+          <p id="combine-withdraw-description" class="dialog-copy"></p>
+        </div>
+        <div id="combine-withdraw-form-error" class="notice error-notice" role="alert" hidden></div>
+        <div id="combine-withdraw-items" class="combined-withdraw-items"></div>
+        <div class="form-grid">
+          <label class="form-field">
+            <span>Transaction date</span>
+            <input name="transactionDate" type="date" required>
+          </label>
+          <label class="form-field full-field" id="combined-withdraw-destination-field">
+            <span>Deposit proceeds to</span>
+            <select name="destinationAccountId" id="combined-withdraw-destination" required></select>
+            <small id="combined-withdraw-destination-note"></small>
+          </label>
+          <label class="form-field withdrawal-plan-field" id="combined-withdraw-plan-field" hidden>
+            <span>Withdrawal plan <small>Required for RRSPs and non-redeemable deposits</small></span>
+            <input name="withdrawalPlan" type="text" maxlength="120" list="withdrawal-plan-suggestions" placeholder="e.g. HBP, LLP">
+          </label>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="button-secondary" id="cancel-combine-withdrawal">Cancel</button>
+          <button type="submit" class="button-primary" id="submit-combine-withdrawal">Confirm combined withdrawal <span aria-hidden="true">→</span></button>
         </div>
       </form>
     </dialog>
@@ -365,7 +405,7 @@
           </label>
           <label class="form-field">
             <span>Account type</span>
-            <input name="type" type="text" maxlength="50" placeholder="e.g. Chequing, RRSP" required>
+            <input name="type" type="text" maxlength="50" placeholder="e.g. Chequing, RRSP, Security/Stock - FHSA - Investor's Edge" required>
           </label>
           <label class="form-field">
             <span>Account number</span>
