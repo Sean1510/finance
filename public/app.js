@@ -889,7 +889,7 @@ function parseCsvDirection(value) {
 function autoMapCsvColumn(field, headers) {
   const patterns = {
     date: /\b(transaction )?date\b|\bposted\b/i,
-    description: /description|details|merchant|payee|memo|narrative/i,
+    description: /transactions|description|details|merchant|payee|memo|narrative/i,
     amount: /^amount$|transaction amount|value/i,
     direction: /type|debit\/credit|direction/i,
     debit: /debit|withdrawal|outflow/i,
@@ -911,6 +911,11 @@ function setCsvMappingOptions(headers) {
     const mappedIndex = autoMapCsvColumn(field, headers);
     if (mappedIndex >= 0) select.value = String(mappedIndex);
   });
+}
+
+function csvAmountCell(value) {
+  const text = String(value || "").trim();
+  return /^(not applicable|n\/a|-+)$/i.test(text) ? "" : text;
 }
 
 function normalizeCsvRows() {
@@ -942,8 +947,8 @@ function normalizeCsvRows() {
     let direction;
 
     if (hasDebitCredit) {
-      const debitText = mapping.debit === null ? "" : String(cells[mapping.debit] || "").trim();
-      const creditText = mapping.credit === null ? "" : String(cells[mapping.credit] || "").trim();
+      const debitText = mapping.debit === null ? "" : csvAmountCell(cells[mapping.debit]);
+      const creditText = mapping.credit === null ? "" : csvAmountCell(cells[mapping.credit]);
       if (debitText && creditText) {
         errors.push(`Row ${lineNumber}: both debit and credit columns contain an amount.`);
         return;
