@@ -49,6 +49,10 @@ function validPositiveId(value) {
       Number.isSafeInteger(Number(value)) && Number(value) > 0);
 }
 
+function isTransactionAccountType(value) {
+  return /\bchequing\b|\bchecking\b|\bsavings?\b|\bcredit card\b/i.test(String(value || ""));
+}
+
 function sqlStateSuffix(error) {
   return typeof error?.code === "string" && /^\d{5}$/.test(error.code)
     ? ` (SQLSTATE ${error.code})`
@@ -260,18 +264,35 @@ async function importTransactions(sql, body) {
     });
   }
 
+  let accounts;
+  try {
+    accounts = await sql`
+      SELECT id, "TYPE"
+      FROM "FINANCE"."ACCOUNT"
+      WHERE id = ${accountId}
+    `;
+  } catch (error) {
+    console.error("Could not validate transaction import account", error);
+    return respond(500, {
+      error: `The selected account could not be verified${sqlStateSuffix(error)}. Check the database connection and permissions.`,
+    });
+  }
+  if (!accounts[0]) {
+    return respond(404, { error: `Account ID ${accountId} was not found. Refresh the dashboard and select the account again.` });
+  }
+  if (!isTransactionAccountType(accounts[0].TYPE)) {
+    const type = typeof accounts[0].TYPE === "string" ? accounts[0].TYPE : "unknown";
+    return respond(409, {
+      error: `Account ID ${accountId} has type "${type}", which is not eligible for transaction imports. Choose chequing, savings, or credit card.`,
+    });
+  }
+
   try {
     const result = await sql`
       WITH selected_account AS MATERIALIZED (
         SELECT id
         FROM "FINANCE"."ACCOUNT"
         WHERE id = ${accountId}
-          AND (
-            LOWER(BTRIM("TYPE")) LIKE '%chequing%'
-            OR LOWER(BTRIM("TYPE")) LIKE '%checking%'
-            OR LOWER(BTRIM("TYPE")) LIKE '%saving%'
-            OR LOWER(BTRIM("TYPE")) LIKE '%credit card%'
-          )
       ),
       import_batch AS (
         INSERT INTO "FINANCE"."TRANSACTION IMPORTS" (
@@ -344,7 +365,7 @@ async function importTransactions(sql, body) {
 
     if (!result[0]) {
       return respond(409, {
-        error: "The selected account was not found or is not a chequing, savings, or credit card account.",
+        error: `Account ID ${accountId} disappeared before the import was saved. Refresh the dashboard and try again.`,
       });
     }
     return respond(201, result[0]);
