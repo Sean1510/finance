@@ -222,8 +222,16 @@ test("deposit creation rejects unsupported maturity instructions before insert",
 test("transaction CSV import normalizes rows and records import metadata", async () => {
   sqlResponseQueue = [
     [{ id: 4, TYPE: "Chequing" }],
-    [{ importId: 12, insertedRows: 2, duplicateRows: 0 }],
+    [{ id: 101 }],
   ];
+  transactionResponse = [
+    [{ id: 4, TYPE: "Chequing" }],
+    [{ id: 101 }],
+    [],
+    [{ id: 101 }],
+    [{ importId: 101, insertedRows: 2, duplicateRows: 0 }],
+  ];
+  transactionQueries = null;
   sqlQueries = [];
 
   const response = await handler(event({
@@ -251,18 +259,22 @@ test("transaction CSV import normalizes rows and records import metadata", async
 
   assert.equal(response.statusCode, 201);
   assert.deepEqual(JSON.parse(response.body), {
-    importId: 12,
+    importId: 101,
     insertedRows: 2,
     duplicateRows: 0,
   });
-  assert.equal(sqlQueries.length, 2);
+  assert.equal(sqlQueries.length, 7);
   assert.match(sqlQueries[0].text, /SELECT id, "TYPE"/);
-  assert.match(sqlQueries[1].text, /"FINANCE"\."TRANSACTION IMPORTS"/);
-  assert.match(sqlQueries[1].text, /jsonb_to_recordset/);
-  assert.match(sqlQueries[1].text, /"IMPORT KEY"/);
-  assert.match(sqlQueries[1].text, /ON CONFLICT/);
-  assert.doesNotMatch(sqlQueries[1].text, /%credit card%/);
-  const payload = JSON.parse(sqlQueries[1].values.find((value) =>
+  assert.match(sqlQueries[1].text, /pg_get_serial_sequence/);
+  assert.equal(transactionQueries.length, 5);
+  assert.match(transactionQueries[0].text, /FOR UPDATE/);
+  assert.match(transactionQueries[1].text, /INSERT INTO "FINANCE"\."TRANSACTION IMPORTS"/);
+  assert.match(transactionQueries[2].text, /jsonb_to_recordset/);
+  assert.match(transactionQueries[2].text, /"IMPORT KEY"/);
+  assert.match(transactionQueries[2].text, /ON CONFLICT/);
+  assert.match(transactionQueries[3].text, /UPDATE "FINANCE"\."TRANSACTION IMPORTS"/);
+  assert.match(transactionQueries[4].text, /"ROWS INSERTED" AS "insertedRows"/);
+  const payload = JSON.parse(transactionQueries[2].values.find((value) =>
     typeof value === "string" && value.includes('"transactionDate"')));
   assert.equal(payload[0].amount, "25.50");
   assert.equal(payload[0].category, "Uncategorized");
@@ -270,13 +282,22 @@ test("transaction CSV import normalizes rows and records import metadata", async
   assert.equal(payload[1].direction, "Income");
   assert.equal(payload[0].importKey.length, 64);
   sqlResponseQueue = null;
+  transactionResponse = null;
 });
 
 test("transaction CSV import accepts a Mastercard credit-card account", async () => {
   sqlResponseQueue = [
     [{ id: 47, TYPE: "CIBC MasterCard Credit Card" }],
-    [{ importId: 13, insertedRows: 1, duplicateRows: 0 }],
+    [{ id: 102 }],
   ];
+  transactionResponse = [
+    [{ id: 47, TYPE: "CIBC MasterCard Credit Card" }],
+    [{ id: 102 }],
+    [],
+    [{ id: 102 }],
+    [{ importId: 102, insertedRows: 1, duplicateRows: 0 }],
+  ];
+  transactionQueries = null;
   sqlQueries = [];
 
   const response = await handler(event({
@@ -293,7 +314,10 @@ test("transaction CSV import accepts a Mastercard credit-card account", async ()
 
   assert.equal(response.statusCode, 201);
   assert.deepEqual(sqlQueries[0].values, [47]);
+  assert.equal(transactionQueries.length, 5);
+  assert.ok(transactionQueries[1].values.includes(47));
   sqlResponseQueue = null;
+  transactionResponse = null;
 });
 
 test("transaction CSV import explains missing and ineligible accounts", async () => {

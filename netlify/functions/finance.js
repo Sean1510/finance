@@ -288,35 +288,56 @@ async function importTransactions(sql, body) {
   }
 
   try {
-    const result = await sql`
-      WITH selected_account AS MATERIALIZED (
-        SELECT id
+    const sequenceRows = await sql`
+      SELECT nextval(pg_get_serial_sequence('"FINANCE"."TRANSACTION IMPORTS"', 'id')) AS id
+    `;
+    if (!sequenceRows[0] || !validPositiveId(sequenceRows[0].id)) {
+      throw new Error("Could not allocate a transaction import ID.");
+    }
+    const importId = sequenceRows[0].id;
+
+    const [lockedAccounts, , , , result] = await sql.transaction([
+      sql`
+        SELECT id, "TYPE"
         FROM "FINANCE"."ACCOUNT"
         WHERE id = ${accountId}
-      ),
-      import_batch AS (
+        FOR UPDATE
+      `,
+      sql`
         INSERT INTO "FINANCE"."TRANSACTION IMPORTS" (
+          id,
           "ACCOUNT ID",
           "FILE NAME",
           "ROWS RECEIVED"
         )
-        SELECT id, ${fileName}, ${normalizedRows.length}
-        FROM selected_account
-        RETURNING id, "ACCOUNT ID"
-      ),
-      incoming AS MATERIALIZED (
-        SELECT *
-        FROM jsonb_to_recordset(${JSON.stringify(normalizedRows)}::jsonb) AS row_data(
-          "transactionDate" date,
-          amount numeric,
-          direction text,
-          category text,
-          description text,
-          "sourceId" text,
-          "importKey" text
+        SELECT
+          ${importId},
+          account.id,
+          ${fileName},
+          ${normalizedRows.length}
+        FROM "FINANCE"."ACCOUNT" AS account
+        WHERE account.id = ${accountId}
+          AND (
+            LOWER(BTRIM(account."TYPE")) LIKE '%chequing%'
+            OR LOWER(BTRIM(account."TYPE")) LIKE '%checking%'
+            OR LOWER(BTRIM(account."TYPE")) LIKE '%saving%'
+            OR LOWER(BTRIM(account."TYPE")) LIKE '%credit card%'
+          )
+        RETURNING id
+      `,
+      sql`
+        WITH incoming AS MATERIALIZED (
+          SELECT *
+          FROM jsonb_to_recordset(${JSON.stringify(normalizedRows)}::jsonb) AS row_data(
+            "transactionDate" date,
+            amount numeric,
+            direction text,
+            category text,
+            description text,
+            "sourceId" text,
+            "importKey" text
+          )
         )
-      ),
-      inserted AS (
         INSERT INTO "FINANCE"."TRANSACTIONS" (
           "ACCOUNT ID",
           "TRANSACTION DATE",
@@ -330,7 +351,7 @@ async function importTransactions(sql, body) {
           "IMPORT ID"
         )
         SELECT
-          import_batch."ACCOUNT ID",
+          batch."ACCOUNT ID",
           incoming."transactionDate",
           incoming.amount,
           incoming.direction,
@@ -339,33 +360,52 @@ async function importTransactions(sql, body) {
           'CSV',
           incoming."sourceId",
           incoming."importKey",
-          import_batch.id
-        FROM import_batch
+          batch.id
+        FROM "FINANCE"."TRANSACTION IMPORTS" AS batch
         CROSS JOIN incoming
+        WHERE batch.id = ${importId}
         ON CONFLICT ("ACCOUNT ID", "IMPORT KEY")
           WHERE "IMPORT KEY" IS NOT NULL
           DO NOTHING
-        RETURNING id
-      ),
-      batch_stats AS (
+      `,
+      sql`
         UPDATE "FINANCE"."TRANSACTION IMPORTS" AS batch
         SET
-          "ROWS INSERTED" = (SELECT COUNT(*) FROM inserted),
-          "ROWS DUPLICATE" = ${normalizedRows.length} - (SELECT COUNT(*) FROM inserted)
-        FROM import_batch
-        WHERE batch.id = import_batch.id
+          "ROWS INSERTED" = (
+            SELECT COUNT(*)
+            FROM "FINANCE"."TRANSACTIONS"
+            WHERE "IMPORT ID" = batch.id
+          ),
+          "ROWS DUPLICATE" = batch."ROWS RECEIVED" - (
+            SELECT COUNT(*)
+            FROM "FINANCE"."TRANSACTIONS"
+            WHERE "IMPORT ID" = batch.id
+          )
+        WHERE batch.id = ${importId}
         RETURNING batch.id
-      )
-      SELECT
-        batch_stats.id AS "importId",
-        (SELECT COUNT(*) FROM inserted)::integer AS "insertedRows",
-        ${normalizedRows.length} - (SELECT COUNT(*) FROM inserted)::integer AS "duplicateRows"
-      FROM batch_stats
-    `;
+      `,
+      sql`
+        SELECT
+          id AS "importId",
+          "ROWS INSERTED" AS "insertedRows",
+          "ROWS DUPLICATE" AS "duplicateRows"
+        FROM "FINANCE"."TRANSACTION IMPORTS"
+        WHERE id = ${importId}
+      `,
+    ]);
 
+    if (!lockedAccounts[0]) {
+      return respond(404, { error: `Account ID ${accountId} was not found. Refresh the dashboard and select the account again.` });
+    }
+    if (!isTransactionAccountType(lockedAccounts[0].TYPE)) {
+      const type = typeof lockedAccounts[0].TYPE === "string" ? lockedAccounts[0].TYPE : "unknown";
+      return respond(409, {
+        error: `Account ID ${accountId} has type "${type}", which is not eligible for transaction imports. Choose chequing, savings, or credit card.`,
+      });
+    }
     if (!result[0]) {
       return respond(409, {
-        error: `Account ID ${accountId} disappeared before the import was saved. Refresh the dashboard and try again.`,
+        error: `The import batch for account ID ${accountId} could not be created. No transactions were imported.`,
       });
     }
     return respond(201, result[0]);
