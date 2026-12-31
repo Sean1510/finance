@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f6f3">
+    <title>Upload receipt — Finwise</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body class="receipt-upload-page">
+    <main class="receipt-upload-shell">
+      <form id="phone-receipt-form" class="login-card">
+        <a class="brand login-brand" href="/" aria-label="Finance home">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span>finwise<span class="brand-period">.</span></span>
+        </a>
+        <div class="dialog-icon" aria-hidden="true">▧</div>
+        <p class="eyebrow">PRIVATE RECEIPT UPLOAD</p>
+        <h2>Upload a receipt.</h2>
+        <p class="login-copy">This one-time link is for a single receipt and expires in 15 minutes. Supported files: JPEG, PNG, WebP, or PDF up to 4 MB.</p>
+        <div id="phone-upload-error" class="notice error-notice" role="alert" hidden></div>
+        <label class="form-field">
+          <span>Take a photo or choose a file</span>
+          <input id="phone-receipt-file" type="file" accept="image/*,application/pdf" capture="environment" required>
+        </label>
+        <button class="button-primary login-submit" id="phone-upload-submit" type="submit">Upload receipt <span aria-hidden="true">→</span></button>
+        <p id="phone-upload-status" class="login-footnote" role="status" aria-live="polite"></p>
+      </form>
+    </main>
+    <script src="/receipt-upload.js" defer></script>
+  </body>
+</html>

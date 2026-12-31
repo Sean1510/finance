@@ -221,6 +221,73 @@ test("deposit creation rejects unsupported maturity instructions before insert",
   assert.equal(sqlQueries.length, 0);
 });
 
+test("transaction CSV import normalizes rows and records import metadata", async () => {
+  sqlResponse = [{ importId: 12, insertedRows: 2, duplicateRows: 0 }];
+  sqlQueries = [];
+
+  const response = await handler(event({
+    action: "importTransactions",
+    accountId: "4",
+    fileName: "December.csv",
+    rows: [
+      {
+        transactionDate: "2026-12-02",
+        description: "Grocery store",
+        amount: "25.5",
+        direction: "Outcome",
+        category: "",
+        sourceId: "BANK-001",
+      },
+      {
+        transactionDate: "2026-12-03",
+        description: "Pay",
+        amount: "2000.00",
+        direction: "Income",
+        sourceId: "",
+      },
+    ],
+  }));
+
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(JSON.parse(response.body), {
+    importId: 12,
+    insertedRows: 2,
+    duplicateRows: 0,
+  });
+  assert.equal(sqlQueries.length, 1);
+  assert.match(sqlQueries[0].text, /"FINANCE"\."TRANSACTION IMPORTS"/);
+  assert.match(sqlQueries[0].text, /jsonb_to_recordset/);
+  assert.match(sqlQueries[0].text, /"IMPORT KEY"/);
+  assert.match(sqlQueries[0].text, /ON CONFLICT/);
+  assert.match(sqlQueries[0].text, /%credit card%/);
+  const payload = JSON.parse(sqlQueries[0].values.find((value) =>
+    typeof value === "string" && value.includes('"transactionDate"')));
+  assert.equal(payload[0].amount, "25.50");
+  assert.equal(payload[0].category, "Uncategorized");
+  assert.equal(payload[0].sourceId, "BANK-001");
+  assert.equal(payload[1].direction, "Income");
+  assert.equal(payload[0].importKey.length, 64);
+});
+
+test("transaction import rejects invalid rows before issuing SQL", async () => {
+  sqlQueries = [];
+  const response = await handler(event({
+    action: "importTransactions",
+    accountId: 4,
+    fileName: "statement.csv",
+    rows: [{
+      transactionDate: "12/31/2026",
+      description: "Purchase",
+      amount: "-10.00",
+      direction: "Outcome",
+    }],
+  }));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /invalid date, amount, direction/);
+  assert.equal(sqlQueries.length, 0);
+});
+
 test("renewal atomically inserts the new deposit and linked withdrawal", async () => {
   transactionResponse = [[], [{ newDepositId: 35, withdrawalId: 2 }]];
   transactionQueries = null;

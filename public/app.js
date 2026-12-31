@@ -1,13 +1,21 @@
 const API_URL = "/.netlify/functions/finance";
 const AUTH_URL = "/.netlify/functions/auth";
+const RECEIPTS_API_URL = "/.netlify/functions/receipts";
 const state = {
   accounts: [],
   deposits: [],
   withdrawals: [],
   transactions: [],
+  receipts: [],
+  expenses: [],
   selectedDeposit: null,
   selectedWithdrawalDeposit: null,
   selectedDepositIds: [],
+  selectedReceipt: null,
+  pendingCsv: null,
+  receiptPollTimer: null,
+  receiptUploadSessionId: null,
+  expenseMonthInitialized: false,
 };
 
 const elements = {
@@ -23,6 +31,19 @@ const elements = {
   transactionsHead: document.querySelector("#transactions-head"),
   transactionsBody: document.querySelector("#transactions-body"),
   transactionMeta: document.querySelector("#transaction-meta"),
+  expenseItemsHead: document.querySelector("#expense-items-head"),
+  expenseItemsBody: document.querySelector("#expense-items-body"),
+  receiptsHead: document.querySelector("#receipts-head"),
+  receiptsBody: document.querySelector("#receipts-body"),
+  receiptMeta: document.querySelector("#receipt-meta"),
+  expenseItemsMeta: document.querySelector("#expense-items-meta"),
+  receiptsCount: document.querySelector("#receipts-count"),
+  expenseTotal: document.querySelector("#expense-total"),
+  expenseItemCount: document.querySelector("#expense-item-count"),
+  expenseItemTotal: document.querySelector("#expense-item-total"),
+  receiptReviewCount: document.querySelector("#receipt-review-count"),
+  expenseCategoriesBody: document.querySelector("#expense-categories-body"),
+  expenseMonth: document.querySelector("#expense-month"),
   totalPrincipal: document.querySelector("#total-principal"),
   openDepositCount: document.querySelector("#open-deposit-count"),
   accountCount: document.querySelector("#account-count"),
@@ -69,6 +90,30 @@ const elements = {
   accountDialog: document.querySelector("#account-dialog"),
   accountForm: document.querySelector("#account-form"),
   accountFormError: document.querySelector("#account-form-error"),
+  transactionImportDialog: document.querySelector("#transaction-import-dialog"),
+  transactionImportForm: document.querySelector("#transaction-import-form"),
+  transactionImportError: document.querySelector("#transaction-import-error"),
+  transactionImportAccount: document.querySelector("#transaction-import-account"),
+  transactionCsvFile: document.querySelector("#transaction-csv-file"),
+  transactionMapping: document.querySelector("#transaction-mapping"),
+  transactionImportPreview: document.querySelector("#transaction-import-preview"),
+  transactionImportSubmit: document.querySelector("#submit-transaction-import"),
+  receiptUploadDialog: document.querySelector("#receipt-upload-dialog"),
+  receiptUploadForm: document.querySelector("#receipt-upload-form"),
+  receiptUploadAccount: document.querySelector("#receipt-upload-account"),
+  receiptUploadError: document.querySelector("#receipt-upload-error"),
+  receiptQrResult: document.querySelector("#receipt-qr-result"),
+  receiptQrImage: document.querySelector("#receipt-qr-image"),
+  receiptQrExpiration: document.querySelector("#receipt-qr-expiration"),
+  receiptUploadLink: document.querySelector("#receipt-upload-link"),
+  receiptReviewDialog: document.querySelector("#receipt-review-dialog"),
+  receiptReviewForm: document.querySelector("#receipt-review-form"),
+  receiptReviewError: document.querySelector("#receipt-review-error"),
+  receiptReviewImage: document.querySelector("#receipt-review-image"),
+  receiptReviewPdf: document.querySelector("#receipt-review-pdf"),
+  receiptReviewFileLink: document.querySelector("#receipt-review-file-link"),
+  receiptExpenseLines: document.querySelector("#receipt-expense-lines"),
+  receiptTransactionMatch: document.querySelector("#receipt-transaction-match"),
   toast: document.querySelector("#toast"),
 };
 const loginScreen = document.querySelector("#login-screen");
@@ -77,6 +122,24 @@ const loginError = document.querySelector("#login-error");
 const jointAccountCheckbox = elements.accountForm.elements.namedItem("jointAccount");
 const jointHolderField = document.querySelector("#joint-holder-field");
 const otherAccountHolderInput = elements.accountForm.elements.namedItem("otherAccountHolder");
+const EXPENSE_CATEGORIES = [
+  "Housing",
+  "Utilities",
+  "Groceries",
+  "Dining",
+  "Transportation",
+  "Healthcare",
+  "Insurance",
+  "Shopping",
+  "Education",
+  "Childcare",
+  "Entertainment",
+  "Travel",
+  "Personal care",
+  "Debt/loan payment",
+  "Fees/interest",
+  "Other",
+];
 
 const moneyFormatter = new Intl.NumberFormat(undefined, {
   style: "currency",
@@ -296,6 +359,57 @@ const tableConfigs = {
       { key: "amount", label: "AMOUNT", sortType: "number", value: (row) => row.AMOUNT, render: (row) => amount(row.AMOUNT) },
       { key: "direction", label: "INCOME / OUTCOME", filterType: "select", filterLabel: "All", value: (row) => row.DIRECTION },
       { key: "category", label: "CATEGORY", value: (row) => row.CATEGORY },
+      { key: "description", label: "DESCRIPTION", value: (row) => row.DESCRIPTION },
+      { key: "source", label: "SOURCE", filterType: "select", filterLabel: "All sources", value: (row) => row.SOURCE || "Manual" },
+    ],
+  },
+  expenseItems: {
+    head: elements.expenseItemsHead,
+    body: elements.expenseItemsBody,
+    meta: elements.expenseItemsMeta,
+    label: "expense line items",
+    emptyMessage: "No categorized expense items found.",
+    getRows: () => state.expenses.flatMap((expense) => {
+      const receipt = state.receipts.find((entry) =>
+        Number(entry.id) === Number(expense["RECEIPT ID"]));
+      const month = elements.expenseMonth.value;
+      if (!receipt || receipt.STATUS !== "Reviewed" ||
+          (month && String(receipt["RECEIPT DATE"] || "").slice(0, 7) !== month)) return [];
+      return [{
+        ...expense,
+        merchant: receipt.MERCHANT,
+        receipt_date: receipt["RECEIPT DATE"],
+        bank_name: receipt.bank_name,
+        account_holder: receipt.account_holder,
+      }];
+    }),
+    sort: { key: "date", direction: "desc" },
+    columns: [
+      { key: "date", label: "DATE", sortType: "date", value: (row) => row.receipt_date, render: (row) => dateText(row.receipt_date) },
+      { key: "merchant", label: "MERCHANT", value: (row) => row.merchant },
+      { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
+      { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
+      { key: "description", label: "ITEM", value: (row) => row.DESCRIPTION },
+      { key: "category", label: "CATEGORY", filterType: "select", filterLabel: "All categories", value: (row) => row.CATEGORY },
+      { key: "amount", label: "AMOUNT", sortType: "number", value: (row) => row.AMOUNT, render: (row) => amount(row.AMOUNT) },
+    ],
+  },
+  receipts: {
+    head: elements.receiptsHead,
+    body: elements.receiptsBody,
+    meta: elements.receiptsCount,
+    label: "receipts",
+    emptyMessage: "No receipts uploaded yet.",
+    getRows: () => state.receipts,
+    sort: { key: "date", direction: "desc" },
+    columns: [
+      { key: "date", label: "DATE", sortType: "date", value: (row) => row["RECEIPT DATE"] || row["CREATED AT"], render: (row) => dateText(row["RECEIPT DATE"] || row["CREATED AT"]) },
+      { key: "merchant", label: "MERCHANT", value: (row) => row.MERCHANT || row["FILE NAME"] },
+      { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
+      { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
+      { key: "total", label: "RECEIPT TOTAL", sortType: "number", value: (row) => row.TOTAL, render: (row) => amount(row.TOTAL) },
+      { key: "status", label: "STATUS", filterType: "select", filterLabel: "All statuses", value: (row) => row.STATUS },
+      { key: "review", label: "REVIEW", sortable: false, filterable: false, value: () => "", render: (row) => `<button class="button-secondary receipt-review-button" type="button" data-review-receipt="${escapeHtml(row.id)}">Review</button>` },
     ],
   },
 };
@@ -468,6 +582,65 @@ function clearTableFilters(config) {
   renderTable(config);
 }
 
+function renderExpenseAnalysis() {
+  const months = [...new Set(state.receipts
+    .filter((receipt) => receipt.STATUS === "Reviewed" && receipt["RECEIPT DATE"])
+    .map((receipt) => String(receipt["RECEIPT DATE"]).slice(0, 7)))]
+    .sort((left, right) => right.localeCompare(left));
+  const previous = elements.expenseMonth.value;
+  elements.expenseMonth.replaceChildren(new Option("All months", ""));
+  months.forEach((month) => {
+    const date = new Date(`${month}-01T00:00:00.000Z`);
+    const label = new Intl.DateTimeFormat(undefined, {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(date);
+    elements.expenseMonth.add(new Option(label, month));
+  });
+  if (months.includes(previous) || (state.expenseMonthInitialized && previous === "")) {
+    elements.expenseMonth.value = previous;
+  } else {
+    const currentMonth = localDateInput().slice(0, 7);
+    elements.expenseMonth.value = months.includes(currentMonth) ? currentMonth : "";
+  }
+  state.expenseMonthInitialized = true;
+
+  const month = elements.expenseMonth.value;
+  const includedReceipts = state.receipts.filter((receipt) =>
+    receipt.STATUS === "Reviewed" && receipt["RECEIPT DATE"] &&
+    (!month || String(receipt["RECEIPT DATE"]).slice(0, 7) === month));
+  const includedReceiptIds = new Set(includedReceipts.map((receipt) => Number(receipt.id)));
+  const includedExpenses = state.expenses.filter((expense) =>
+    includedReceiptIds.has(Number(expense["RECEIPT ID"])));
+  const receiptTotal = includedReceipts.reduce((sum, receipt) =>
+    sum + (Number(receipt.TOTAL) || 0), 0);
+  const categorizedTotal = includedExpenses.reduce((sum, expense) =>
+    sum + (Number(expense.AMOUNT) || 0), 0);
+  const categories = new Map();
+  includedExpenses.forEach((expense) => {
+    const category = expense.CATEGORY || "Other";
+    const aggregate = categories.get(category) || { count: 0, total: 0 };
+    aggregate.count += 1;
+    aggregate.total += Number(expense.AMOUNT) || 0;
+    categories.set(category, aggregate);
+  });
+
+  elements.expenseTotal.textContent = amount(receiptTotal);
+  elements.expenseItemTotal.textContent = `${amount(categorizedTotal)} across reviewed line items`;
+  elements.expenseItemCount.textContent = String(includedExpenses.length);
+  elements.receiptReviewCount.textContent = String(state.receipts
+    .filter((receipt) => receipt.STATUS !== "Reviewed").length);
+  elements.receiptMeta.textContent = `${state.receipts.length} uploaded`;
+  const categoryRows = [...categories.entries()]
+    .sort((left, right) => right[1].total - left[1].total);
+  elements.expenseCategoriesBody.innerHTML = categoryRows.length
+    ? categoryRows.map(([category, aggregate]) => `
+      <tr><td>${escapeHtml(category)}</td><td>${aggregate.count}</td><td>${amount(aggregate.total)}</td></tr>
+    `).join("")
+    : '<tr><td colspan="3" class="empty-cell">Review receipts to see spending by category.</td></tr>';
+}
+
 function renderRates() {
   const rates = [...new Set(state.deposits.map((deposit) => deposit["INTEREST RATE"]).filter((rate) => rate !== null && rate !== undefined))];
   document.querySelector("#rate-suggestions").innerHTML = rates.map((rate) => `<option value="${escapeHtml(rate)}"></option>`).join("");
@@ -476,6 +649,7 @@ function renderRates() {
 
 function render() {
   renderMetrics();
+  renderExpenseAnalysis();
   Object.values(tableConfigs).forEach(renderTable);
   renderRates();
 }
@@ -485,17 +659,26 @@ async function loadData() {
   refreshButton.disabled = true;
   elements.error.hidden = true;
   try {
-    const response = await fetch(API_URL);
-    const data = await readApiResponse(response);
-    if (response.status === 401) {
+    const [response, receiptResponse] = await Promise.all([
+      fetch(API_URL),
+      fetch(RECEIPTS_API_URL),
+    ]);
+    const [data, receiptData] = await Promise.all([
+      readApiResponse(response),
+      readApiResponse(receiptResponse),
+    ]);
+    if (response.status === 401 || receiptResponse.status === 401) {
       showLogin();
       return;
     }
     if (!response.ok) throw new Error(data.error || "Could not load finance data.");
+    if (!receiptResponse.ok) throw new Error(receiptData.error || "Could not load receipt data.");
     state.accounts = data.accounts;
     state.deposits = data.deposits;
     state.withdrawals = data.withdrawals;
     state.transactions = data.transactions;
+    state.receipts = receiptData.receipts;
+    state.expenses = receiptData.expenses;
     const depositIds = new Set(state.deposits.map((deposit) => Number(deposit.id)));
     state.selectedDepositIds = state.selectedDepositIds
       .filter((id) => depositIds.has(id));
@@ -507,7 +690,8 @@ async function loadData() {
     elements.accountsBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Account data is unavailable.</td></tr>';
     elements.depositBody.innerHTML = '<tr><td colspan="9" class="empty-cell">Deposit data is unavailable.</td></tr>';
     elements.withdrawalBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Withdrawal data is unavailable.</td></tr>';
-    elements.transactionsBody.innerHTML = '<tr><td colspan="9" class="empty-cell">Transaction data is unavailable.</td></tr>';
+    elements.transactionsBody.innerHTML = '<tr><td colspan="11" class="empty-cell">Transaction data is unavailable.</td></tr>';
+    elements.receiptsBody.innerHTML = '<tr><td colspan="7" class="empty-cell">Receipt data is unavailable.</td></tr>';
     elements.totalPrincipal.textContent = "—";
     elements.openDepositCount.textContent = "Data unavailable";
     elements.accountCount.textContent = "—";
@@ -522,6 +706,8 @@ function showLogin() {
   state.deposits = [];
   state.withdrawals = [];
   state.transactions = [];
+  state.receipts = [];
+  state.expenses = [];
   state.selectedDepositIds = [];
   elements.error.hidden = true;
   loginError.hidden = true;
@@ -632,6 +818,494 @@ async function submitRenewal(event) {
   } finally {
     submitButton.disabled = false;
     submitButton.innerHTML = 'Confirm renewal <span aria-hidden="true">→</span>';
+  }
+}
+
+function eligibleTransactionAccounts() {
+  return state.accounts.filter((account) =>
+    /\bchequing\b|\bchecking\b|\bsavings?\b|\bcredit card\b/i.test(String(account.TYPE || "")));
+}
+
+function populateAccountOptions(select) {
+  select.replaceChildren(new Option("Choose an account…", ""));
+  eligibleTransactionAccounts().forEach((account) => {
+    select.add(new Option(depositAccountOptionLabel(account), String(account.id)));
+  });
+}
+
+function openTransactionImport() {
+  elements.transactionImportForm.reset();
+  elements.transactionImportError.hidden = true;
+  elements.transactionMapping.hidden = true;
+  elements.transactionImportPreview.replaceChildren();
+  elements.transactionImportSubmit.disabled = true;
+  state.pendingCsv = null;
+  populateAccountOptions(elements.transactionImportAccount);
+  elements.transactionImportDialog.showModal();
+  elements.transactionImportAccount.focus();
+}
+
+function parseCsvDate(value) {
+  const text = String(value || "").trim();
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
+  if (iso) {
+    const date = new Date(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])));
+    return date.toISOString().slice(0, 10) ===
+      `${iso[1]}-${String(Number(iso[2])).padStart(2, "0")}-${String(Number(iso[3])).padStart(2, "0")}`
+      ? date.toISOString().slice(0, 10)
+      : "";
+  }
+  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  if (slash) {
+    const month = Number(slash[1]);
+    const day = Number(slash[2]);
+    const year = Number(slash[3]);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+      ? date.toISOString().slice(0, 10)
+      : "";
+  }
+  return "";
+}
+
+function parseCsvAmount(value) {
+  let text = String(value || "").trim();
+  if (!text) return null;
+  const negative = text.startsWith("(") && text.endsWith(")");
+  if (negative) text = text.slice(1, -1);
+  text = text.replace(/[$,\s]/g, "");
+  if (!/^[+-]?\d+(?:\.\d{1,2})?$/.test(text)) return null;
+  const amountValue = Number(text) * (negative ? -1 : 1);
+  return Number.isFinite(amountValue) ? amountValue : null;
+}
+
+function parseCsvDirection(value) {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (/debit|outcome|withdraw|payment|purchase|charge|expense/.test(normalized)) return "Outcome";
+  if (/credit|income|deposit|refund|salary/.test(normalized)) return "Income";
+  return null;
+}
+
+function autoMapCsvColumn(field, headers) {
+  const patterns = {
+    date: /\b(transaction )?date\b|\bposted\b/i,
+    description: /description|details|merchant|payee|memo|narrative/i,
+    amount: /^amount$|transaction amount|value/i,
+    direction: /type|debit\/credit|direction/i,
+    debit: /debit|withdrawal|outflow/i,
+    credit: /credit|deposit|inflow/i,
+    category: /category|transaction type/i,
+    sourceId: /transaction id|reference|confirmation|trace number/i,
+  };
+  return headers.findIndex((header) => patterns[field].test(header));
+}
+
+function setCsvMappingOptions(headers) {
+  elements.transactionMapping.querySelectorAll("[data-csv-map]").forEach((select) => {
+    const field = select.dataset.csvMap;
+    select.replaceChildren(new Option(field === "date" || field === "description"
+      ? "Choose a column…" : "Not mapped", ""));
+    headers.forEach((header, index) => {
+      select.add(new Option(`${header || "(blank header)"} · column ${index + 1}`, String(index)));
+    });
+    const mappedIndex = autoMapCsvColumn(field, headers);
+    if (mappedIndex >= 0) select.value = String(mappedIndex);
+  });
+}
+
+function normalizeCsvRows() {
+  if (!state.pendingCsv) return { rows: [], errors: ["Choose a CSV file."] };
+  const mapping = {};
+  elements.transactionMapping.querySelectorAll("[data-csv-map]").forEach((select) => {
+    mapping[select.dataset.csvMap] = select.value === "" ? null : Number(select.value);
+  });
+  const { rows: csvRows } = state.pendingCsv;
+  const errors = [];
+  const rows = [];
+
+  if (mapping.date === null || mapping.description === null) {
+    errors.push("Map both a date and description column.");
+  }
+  const hasDebitCredit = mapping.debit !== null || mapping.credit !== null;
+  if (!hasDebitCredit && mapping.amount === null) {
+    errors.push("Map an amount column or at least one of debit/credit.");
+  }
+
+  csvRows.slice(1).forEach((cells, index) => {
+    const lineNumber = index + 2;
+    if (cells.every((cell) => !String(cell || "").trim())) return;
+    const transactionDate = mapping.date === null ? "" : parseCsvDate(cells[mapping.date]);
+    const description = mapping.description === null
+      ? ""
+      : String(cells[mapping.description] || "").trim();
+    let amountValue;
+    let direction;
+
+    if (hasDebitCredit) {
+      const debitText = mapping.debit === null ? "" : String(cells[mapping.debit] || "").trim();
+      const creditText = mapping.credit === null ? "" : String(cells[mapping.credit] || "").trim();
+      if (debitText && creditText) {
+        errors.push(`Row ${lineNumber}: both debit and credit columns contain an amount.`);
+        return;
+      }
+      const debit = debitText ? parseCsvAmount(debitText) : null;
+      const credit = creditText ? parseCsvAmount(creditText) : null;
+      if (!debitText && !creditText) {
+        errors.push(`Row ${lineNumber}: no debit or credit amount was found.`);
+        return;
+      }
+      amountValue = Math.abs(debit ?? credit);
+      direction = debitText ? "Outcome" : "Income";
+    } else {
+      const signedAmount = parseCsvAmount(cells[mapping.amount]);
+      if (signedAmount === null) {
+        errors.push(`Row ${lineNumber}: the amount is invalid.`);
+        return;
+      }
+      const mappedDirection = mapping.direction === null
+        ? null
+        : parseCsvDirection(cells[mapping.direction]);
+      if (mapping.direction !== null && !mappedDirection) {
+        errors.push(`Row ${lineNumber}: the direction could not be recognized.`);
+        return;
+      }
+      amountValue = Math.abs(signedAmount);
+      direction = mappedDirection || (signedAmount < 0 ? "Outcome" : "Income");
+    }
+
+    if (!transactionDate || !description || amountValue <= 0) {
+      errors.push(`Row ${lineNumber}: date, description, and a positive amount are required.`);
+      return;
+    }
+    rows.push({
+      transactionDate,
+      description: description.slice(0, 500),
+      amount: amountValue.toFixed(2),
+      direction,
+      category: mapping.category === null
+        ? "Uncategorized"
+        : String(cells[mapping.category] || "").trim() || "Uncategorized",
+      sourceId: mapping.sourceId === null
+        ? ""
+        : String(cells[mapping.sourceId] || "").trim(),
+    });
+  });
+
+  if (rows.length > 2000) errors.push("This file contains more than 2,000 transactions.");
+  return { rows, errors };
+}
+
+function refreshCsvPreview() {
+  const { rows, errors } = normalizeCsvRows();
+  const previewRows = rows.slice(0, 5);
+  const errorSummary = errors.length
+    ? `<p class="import-preview-error">${errors.length} issue${errors.length === 1 ? "" : "s"} need fixing. ${escapeHtml(errors.slice(0, 3).join(" "))}</p>`
+    : "";
+  const table = previewRows.length
+    ? `<div class="table-frame"><table><thead><tr><th>DATE</th><th>DESCRIPTION</th><th>AMOUNT</th><th>DIRECTION</th></tr></thead><tbody>${previewRows.map((row) => `<tr><td>${escapeHtml(row.transactionDate)}</td><td>${escapeHtml(row.description)}</td><td>${amount(row.amount)}</td><td>${escapeHtml(row.direction)}</td></tr>`).join("")}</tbody></table></div>`
+    : "";
+  elements.transactionImportPreview.innerHTML =
+    `<p>${rows.length} valid transaction${rows.length === 1 ? "" : "s"} found${rows.length > 5 ? " (showing first 5)" : ""}.</p>${errorSummary}${table}`;
+  elements.transactionImportSubmit.disabled = !rows.length || errors.length > 0 ||
+    !elements.transactionImportAccount.value;
+}
+
+async function readTransactionCsv() {
+  elements.transactionImportError.hidden = true;
+  const file = elements.transactionCsvFile.files[0];
+  state.pendingCsv = null;
+  if (!file) {
+    elements.transactionMapping.hidden = true;
+    elements.transactionImportSubmit.disabled = true;
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    elements.transactionImportError.textContent = "CSV files must be no larger than 2 MB.";
+    elements.transactionImportError.hidden = false;
+    elements.transactionMapping.hidden = true;
+    elements.transactionImportSubmit.disabled = true;
+    return;
+  }
+  try {
+    const parsed = window.FinanceCsv.parseCSV(await file.text());
+    if (parsed.length - 1 > 2000) {
+      throw new Error("Import no more than 2,000 transaction rows at a time.");
+    }
+    state.pendingCsv = {
+      fileName: file.name,
+      headers: parsed[0].map((header) => header.trim()),
+      rows: parsed,
+    };
+    setCsvMappingOptions(state.pendingCsv.headers);
+    elements.transactionMapping.hidden = false;
+    refreshCsvPreview();
+  } catch (error) {
+    elements.transactionImportError.textContent = error.message;
+    elements.transactionImportError.hidden = false;
+    elements.transactionMapping.hidden = true;
+    elements.transactionImportSubmit.disabled = true;
+  }
+}
+
+async function submitTransactionImport(event) {
+  event.preventDefault();
+  elements.transactionImportError.hidden = true;
+  const { rows, errors } = normalizeCsvRows();
+  if (errors.length || !rows.length) {
+    elements.transactionImportError.textContent = errors.join(" ") || "No transaction rows were found.";
+    elements.transactionImportError.hidden = false;
+    return;
+  }
+  elements.transactionImportSubmit.disabled = true;
+  elements.transactionImportSubmit.textContent = "Importing transactions…";
+  try {
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "importTransactions",
+        accountId: elements.transactionImportAccount.value,
+        fileName: state.pendingCsv.fileName,
+        rows,
+      }),
+    });
+    const result = await readApiResponse(response);
+    if (!response.ok) throw new Error(result.error || "The transactions could not be imported.");
+    elements.transactionImportDialog.close();
+    showToast(`${result.insertedRows} imported; ${result.duplicateRows} duplicates skipped.`);
+    await loadData();
+  } catch (error) {
+    elements.transactionImportError.textContent = error.message;
+    elements.transactionImportError.hidden = false;
+  } finally {
+    elements.transactionImportSubmit.disabled = false;
+    elements.transactionImportSubmit.innerHTML = 'Import transactions <span aria-hidden="true">→</span>';
+  }
+}
+
+function openReceiptCapture() {
+  elements.receiptUploadForm.reset();
+  elements.receiptUploadError.hidden = true;
+  elements.receiptQrResult.hidden = true;
+  populateAccountOptions(elements.receiptUploadAccount);
+  state.receiptUploadSessionId = null;
+  if (state.receiptPollTimer) window.clearInterval(state.receiptPollTimer);
+  elements.receiptUploadDialog.showModal();
+  elements.receiptUploadAccount.focus();
+}
+
+async function refreshReceiptData() {
+  const response = await fetch(RECEIPTS_API_URL);
+  const data = await readApiResponse(response);
+  if (response.status === 401) {
+    showLogin();
+    throw new Error("Your session expired. Sign in again to manage receipts.");
+  }
+  if (!response.ok) throw new Error(data.error || "Could not refresh receipt data.");
+  state.receipts = data.receipts;
+  state.expenses = data.expenses;
+  Object.values(tableConfigs).forEach(updateTableFilterOptions);
+  renderExpenseAnalysis();
+  renderTable(tableConfigs.receipts);
+  renderTable(tableConfigs.expenseItems);
+}
+
+async function pollReceiptUpload() {
+  try {
+    await refreshReceiptData();
+    const uploaded = state.receipts.find((receipt) =>
+      Number(receipt["UPLOAD SESSION ID"]) === Number(state.receiptUploadSessionId));
+    if (uploaded) {
+      window.clearInterval(state.receiptPollTimer);
+      state.receiptPollTimer = null;
+      elements.receiptQrExpiration.textContent = "Receipt uploaded. Close this window and review it in the Expenses section.";
+      showToast("Receipt uploaded and ready for review.");
+    }
+  } catch (error) {
+    console.error("Could not check for the phone receipt upload", error);
+  }
+}
+
+async function submitReceiptUpload(event) {
+  event.preventDefault();
+  elements.receiptUploadError.hidden = true;
+  const button = document.querySelector("#create-receipt-qr");
+  button.disabled = true;
+  button.textContent = "Creating secure link…";
+  try {
+    const response = await fetch(RECEIPTS_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "createUploadSession",
+        accountId: elements.receiptUploadAccount.value,
+      }),
+    });
+    const result = await readApiResponse(response);
+    if (!response.ok) throw new Error(result.error || "The receipt upload link could not be created.");
+    state.receiptUploadSessionId = result.sessionId;
+    elements.receiptQrImage.src = result.qrCode;
+    elements.receiptUploadLink.href = result.uploadUrl;
+    elements.receiptUploadLink.textContent = "Open upload page";
+    elements.receiptQrExpiration.textContent =
+      `This one-time link expires ${new Date(result.expiresAt).toLocaleTimeString()}.`;
+    elements.receiptQrResult.hidden = false;
+    if (state.receiptPollTimer) window.clearInterval(state.receiptPollTimer);
+    state.receiptPollTimer = window.setInterval(pollReceiptUpload, 5000);
+  } catch (error) {
+    elements.receiptUploadError.textContent = error.message;
+    elements.receiptUploadError.hidden = false;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Create new QR code";
+  }
+}
+
+function matchingTransactions(receipt) {
+  const receiptDate = receipt["RECEIPT DATE"]
+    ? new Date(`${String(receipt["RECEIPT DATE"]).slice(0, 10)}T00:00:00.000Z`).getTime()
+    : null;
+  const receiptTotal = Number(receipt.TOTAL);
+  const linkedElsewhere = new Set(state.receipts
+    .filter((entry) => Number(entry.id) !== Number(receipt.id))
+    .map((entry) => Number(entry["TRANSACTION ID"]))
+    .filter(Boolean));
+  return state.transactions
+    .filter((transaction) =>
+      String(transaction["ACCOUNT ID"]) === String(receipt["ACCOUNT ID"]) &&
+      (!linkedElsewhere.has(Number(transaction.id)) ||
+        Number(transaction.id) === Number(receipt["TRANSACTION ID"])))
+    .map((transaction) => {
+      const date = new Date(`${String(transaction["TRANSACTION DATE"]).slice(0, 10)}T00:00:00.000Z`).getTime();
+      const dayDifference = receiptDate === null
+        ? 0
+        : Math.abs(date - receiptDate) / (24 * 60 * 60 * 1000);
+      const amountDifference = Number.isFinite(receiptTotal)
+        ? Math.abs(Number(transaction.AMOUNT) - receiptTotal)
+        : 0;
+      return { transaction, dayDifference, amountDifference };
+    })
+    .filter(({ dayDifference, amountDifference }) =>
+      receiptDate === null || (dayDifference <= 14 && amountDifference <= 5))
+    .sort((left, right) =>
+      left.dayDifference - right.dayDifference ||
+      left.amountDifference - right.amountDifference)
+    .slice(0, 30)
+    .map(({ transaction, dayDifference, amountDifference }) => ({
+      transaction,
+      suggested: dayDifference <= 3 && amountDifference <= 0.01,
+    }));
+}
+
+function addReceiptExpenseLine(expense = {}) {
+  const line = document.createElement("div");
+  line.className = "receipt-expense-line";
+  line.innerHTML = `
+    <input data-expense-description type="text" maxlength="300" placeholder="Item or tax" aria-label="Expense item description" value="${escapeHtml(expense.DESCRIPTION || "")}" required>
+    <input data-expense-amount type="number" step="0.01" placeholder="Amount" aria-label="Expense item amount" value="${escapeHtml(expense.AMOUNT ?? "")}" required>
+    <input data-expense-category type="text" maxlength="100" list="expense-category-options" placeholder="Category" aria-label="Expense item category" value="${escapeHtml(expense.CATEGORY || "")}" required>
+    <button type="button" class="line-remove-button" aria-label="Remove expense line">×</button>
+  `;
+  elements.receiptExpenseLines.append(line);
+}
+
+function updateReceiptLineTotal() {
+  const total = [...elements.receiptExpenseLines.querySelectorAll("[data-expense-amount]")]
+    .reduce((sum, input) => sum + (Number(input.value) || 0), 0);
+  const receiptTotal = Number(elements.receiptReviewForm.elements.namedItem("total").value);
+  const note = document.querySelector("#receipt-line-total-note");
+  if (!Number.isFinite(receiptTotal) || !elements.receiptExpenseLines.children.length) {
+    note.textContent = "";
+    return;
+  }
+  const difference = receiptTotal - total;
+  note.textContent = Math.abs(difference) <= 0.01
+    ? `Line items match the receipt total (${amount(total)}).`
+    : `Line items total ${amount(total)}, which differs from the receipt total by ${amount(difference)}. Add tax, tip, or discounts if needed.`;
+}
+
+function openReceiptReview(receipt) {
+  state.selectedReceipt = receipt;
+  elements.receiptReviewForm.reset();
+  elements.receiptReviewError.hidden = true;
+  const form = elements.receiptReviewForm.elements;
+  form.namedItem("merchant").value = receipt.MERCHANT || "";
+  form.namedItem("receiptDate").value = receipt["RECEIPT DATE"]
+    ? String(receipt["RECEIPT DATE"]).slice(0, 10)
+    : "";
+  form.namedItem("total").value = receipt.TOTAL ?? "";
+  document.querySelector("#receipt-review-account").textContent =
+    `${receipt.bank_name} · ${receipt.account_holder} · ${withdrawalAccountLabel(state.accounts.find((account) => String(account.id) === String(receipt["ACCOUNT ID"])) || {})}`;
+
+  const fileUrl = `/.netlify/functions/receipt-file?id=${encodeURIComponent(receipt.id)}`;
+  elements.receiptReviewFileLink.href = fileUrl;
+  if (String(receipt["CONTENT TYPE"]).startsWith("image/")) {
+    elements.receiptReviewImage.src = fileUrl;
+    elements.receiptReviewImage.hidden = false;
+    elements.receiptReviewPdf.hidden = true;
+  } else {
+    elements.receiptReviewImage.removeAttribute("src");
+    elements.receiptReviewImage.hidden = true;
+    elements.receiptReviewPdf.hidden = false;
+  }
+
+  elements.receiptTransactionMatch.replaceChildren(new Option("Do not match yet", ""));
+  matchingTransactions(receipt).forEach(({ transaction, suggested }) => {
+    const description = transaction.DESCRIPTION || transaction.CATEGORY || transaction.DIRECTION;
+    const label = `${dateText(transaction["TRANSACTION DATE"])} · ${amount(transaction.AMOUNT)} · ${description}${suggested ? " · suggested" : ""}`;
+    elements.receiptTransactionMatch.add(new Option(label, String(transaction.id)));
+  });
+  elements.receiptTransactionMatch.value = receipt["TRANSACTION ID"]
+    ? String(receipt["TRANSACTION ID"])
+    : "";
+  elements.receiptExpenseLines.replaceChildren();
+  state.expenses
+    .filter((expense) => Number(expense["RECEIPT ID"]) === Number(receipt.id))
+    .forEach(addReceiptExpenseLine);
+  if (!elements.receiptExpenseLines.children.length) addReceiptExpenseLine();
+  updateReceiptLineTotal();
+  elements.receiptReviewDialog.showModal();
+}
+
+async function submitReceiptReview(event) {
+  event.preventDefault();
+  if (!state.selectedReceipt) return;
+  elements.receiptReviewError.hidden = true;
+  const submitButton = document.querySelector("#save-receipt-review");
+  const form = new FormData(elements.receiptReviewForm);
+  const expenses = [...elements.receiptExpenseLines.querySelectorAll(".receipt-expense-line")]
+    .map((line) => ({
+      description: line.querySelector("[data-expense-description]").value,
+      amount: line.querySelector("[data-expense-amount]").value,
+      category: line.querySelector("[data-expense-category]").value,
+    }));
+  submitButton.disabled = true;
+  submitButton.textContent = "Saving receipt review…";
+  try {
+    const response = await fetch(RECEIPTS_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "saveReceiptReview",
+        receiptId: state.selectedReceipt.id,
+        merchant: form.get("merchant"),
+        receiptDate: form.get("receiptDate"),
+        total: form.get("total"),
+        transactionId: form.get("transactionId"),
+        expenses,
+      }),
+    });
+    const result = await readApiResponse(response);
+    if (!response.ok) throw new Error(result.error || "The receipt review could not be saved.");
+    elements.receiptReviewDialog.close();
+    showToast("Receipt details and categorized items saved.");
+    await loadData();
+  } catch (error) {
+    elements.receiptReviewError.textContent = error.message;
+    elements.receiptReviewError.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+    submitButton.textContent = "Save reviewed receipt";
   }
 }
 
@@ -1193,6 +1867,7 @@ const categoryTitles = {
   deposits: "Deposits",
   withdrawals: "Withdrawals",
   transactions: "Transactions",
+  expenses: "Expenses",
 };
 
 function showCategory(category) {
@@ -1211,6 +1886,8 @@ function showCategory(category) {
 }
 
 Object.values(tableConfigs).forEach(initializeTable);
+document.querySelector("#expense-category-options").innerHTML =
+  EXPENSE_CATEGORIES.map((category) => `<option value="${escapeHtml(category)}"></option>`).join("");
 document.querySelectorAll("[data-clear-filters]").forEach((button) => {
   button.addEventListener("click", () => {
     const config = tableConfigs[button.dataset.clearFilters];
@@ -1298,6 +1975,64 @@ document.querySelector("#close-deposit-dialog").addEventListener("click", () => 
 document.querySelector("#cancel-deposit").addEventListener("click", () => elements.depositDialog.close());
 elements.depositDialog.addEventListener("click", (event) => {
   if (event.target === elements.depositDialog) elements.depositDialog.close();
+});
+
+document.querySelector("#import-transactions-button").addEventListener("click", openTransactionImport);
+elements.transactionImportForm.addEventListener("submit", submitTransactionImport);
+elements.transactionCsvFile.addEventListener("change", readTransactionCsv);
+elements.transactionImportAccount.addEventListener("change", refreshCsvPreview);
+elements.transactionMapping.addEventListener("change", (event) => {
+  if (event.target.matches("[data-csv-map]")) refreshCsvPreview();
+});
+document.querySelector("#close-transaction-import").addEventListener("click", () =>
+  elements.transactionImportDialog.close());
+document.querySelector("#cancel-transaction-import").addEventListener("click", () =>
+  elements.transactionImportDialog.close());
+elements.transactionImportDialog.addEventListener("click", (event) => {
+  if (event.target === elements.transactionImportDialog) elements.transactionImportDialog.close();
+});
+
+document.querySelector("#capture-receipt-button").addEventListener("click", openReceiptCapture);
+elements.receiptUploadForm.addEventListener("submit", submitReceiptUpload);
+document.querySelector("#close-receipt-upload").addEventListener("click", () =>
+  elements.receiptUploadDialog.close());
+document.querySelector("#cancel-receipt-upload").addEventListener("click", () =>
+  elements.receiptUploadDialog.close());
+elements.receiptUploadDialog.addEventListener("close", () => {
+  if (state.receiptPollTimer) window.clearInterval(state.receiptPollTimer);
+  state.receiptPollTimer = null;
+});
+elements.receiptUploadDialog.addEventListener("click", (event) => {
+  if (event.target === elements.receiptUploadDialog) elements.receiptUploadDialog.close();
+});
+
+elements.receiptsBody.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-review-receipt]");
+  if (!button) return;
+  const receipt = state.receipts.find((entry) =>
+    String(entry.id) === button.dataset.reviewReceipt);
+  if (receipt) openReceiptReview(receipt);
+});
+elements.receiptReviewForm.addEventListener("submit", submitReceiptReview);
+document.querySelector("#add-expense-line").addEventListener("click", () => addReceiptExpenseLine());
+elements.receiptExpenseLines.addEventListener("click", (event) => {
+  const removeButton = event.target.closest(".line-remove-button");
+  if (!removeButton) return;
+  removeButton.closest(".receipt-expense-line").remove();
+  updateReceiptLineTotal();
+});
+elements.receiptExpenseLines.addEventListener("input", updateReceiptLineTotal);
+elements.receiptReviewForm.elements.namedItem("total").addEventListener("input", updateReceiptLineTotal);
+document.querySelector("#close-receipt-review").addEventListener("click", () =>
+  elements.receiptReviewDialog.close());
+document.querySelector("#cancel-receipt-review").addEventListener("click", () =>
+  elements.receiptReviewDialog.close());
+elements.receiptReviewDialog.addEventListener("click", (event) => {
+  if (event.target === elements.receiptReviewDialog) elements.receiptReviewDialog.close();
+});
+elements.expenseMonth.addEventListener("change", () => {
+  renderExpenseAnalysis();
+  renderTable(tableConfigs.expenseItems);
 });
 
 loadData();

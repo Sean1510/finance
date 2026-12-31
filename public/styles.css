@@ -222,6 +222,42 @@ tbody tr:last-child td { border-bottom: 0; }
 .combined-total-field { display: grid; gap: 5px; }
 .combined-total-field input { width: 100%; height: 34px; padding: 0 8px; border: 1px solid #e2e8e3; border-radius: 6px; color: #344239; font-size: 10px; }
 .combined-total-field input:focus { border-color: #75a583; box-shadow: 0 0 0 3px #75a5831c; outline: 0; }
+.wide-dialog { width: min(900px, calc(100% - 28px)); }
+.mapping-panel { margin-top: 18px; padding-top: 15px; border-top: 1px solid #edf0ed; }
+.mapping-panel h3, .expense-line-heading h3 { margin: 0; color: #46544a; font: 700 12px "Manrope", sans-serif; }
+.mapping-grid { margin-top: 12px; }
+.mapping-help { margin: 12px 0; color: #87928b; font-size: 10px; line-height: 1.5; }
+.import-preview { display: grid; gap: 8px; color: #637168; font-size: 10px; }
+.import-preview > p { margin: 0; }
+.import-preview .table-frame { max-height: 220px; }
+.import-preview-error { color: #a44d3c; }
+.expense-month-control { color: #66736a; font-size: 10px; font-weight: 600; }
+.section-actions > select { min-width: 120px; height: 32px; padding: 0 8px; border: 1px solid #e2e8e3; border-radius: 7px; background: #fff; color: #344239; font-size: 10px; }
+.expense-metrics { margin-top: 14px; }
+.expense-category-table { min-width: 540px; }
+.expense-item-table { min-width: 1030px; }
+.receipt-table { min-width: 1050px; }
+.receipt-review-button { height: 30px; }
+.receipt-qr-result { display: grid; justify-items: center; gap: 8px; margin: 19px 0; padding: 17px; border: 1px solid #edf0ed; border-radius: 9px; background: #fafbfa; text-align: center; }
+.receipt-qr-result img { width: min(260px, 100%); height: auto; border-radius: 5px; background: #fff; }
+.receipt-qr-result p { margin: 0; color: #78857c; font-size: 10px; }
+.receipt-qr-result a, .receipt-preview a { color: #286a4b; font-size: 10px; font-weight: 700; text-decoration: underline; }
+.receipt-review-layout { display: grid; grid-template-columns: minmax(220px, .8fr) minmax(0, 1.2fr); gap: 18px; }
+.receipt-preview { display: grid; align-content: start; justify-items: center; gap: 10px; min-height: 180px; padding: 12px; border: 1px solid #e8ede9; border-radius: 8px; background: #fafbfa; }
+.receipt-preview img { display: block; max-width: 100%; max-height: 520px; object-fit: contain; }
+.receipt-preview p { align-self: center; margin: 0; color: #78857c; font-size: 11px; }
+.receipt-review-fields { min-width: 0; }
+.expense-line-heading { display: flex; align-items: center; justify-content: space-between; margin-top: 20px; }
+.expense-line-heading .button-secondary { height: 30px; }
+.receipt-expense-lines { display: grid; gap: 7px; }
+.receipt-expense-line { display: grid; grid-template-columns: minmax(120px, 1.1fr) minmax(90px, .65fr) minmax(120px, .9fr) 30px; gap: 6px; }
+.receipt-expense-line input { width: 100%; min-width: 0; height: 35px; padding: 0 8px; border: 1px solid #e2e8e3; border-radius: 6px; background: #fff; color: #344239; font-size: 10px; }
+.receipt-expense-line input:focus { border-color: #75a583; outline: 0; box-shadow: 0 0 0 3px #75a5831c; }
+.line-remove-button { border: 1px solid #e8ede9; border-radius: 6px; background: #fff; color: #8a958e; font-size: 17px; }
+.receipt-upload-page { min-height: 100vh; background: #f4f6f3; }
+.receipt-upload-shell { display: grid; min-height: 100vh; place-items: center; padding: 20px; }
+.receipt-upload-shell .login-card { width: min(440px, 100%); }
+.receipt-upload-shell .form-field > input { min-height: 46px; padding-top: 8px; }
 
 @media (min-width: 1500px) { .page-wrap { padding-right: 6%; padding-left: 6%; } }
 @media (max-width: 1050px) {

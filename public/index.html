@@ -24,6 +24,7 @@
           <a class="nav-link" href="#deposits" data-category="deposits"><span class="nav-icon">▤</span> Deposits</a>
           <a class="nav-link" href="#withdrawals" data-category="withdrawals"><span class="nav-icon">↗</span> Withdrawals</a>
           <a class="nav-link" href="#transactions" data-category="transactions"><span class="nav-icon">⇄</span> Transactions</a>
+          <a class="nav-link" href="#expenses" data-category="expenses"><span class="nav-icon">▧</span> Expenses</a>
         </nav>
         <div class="sidebar-bottom">
           <div class="help-card">
@@ -148,16 +149,81 @@
               <div class="section-actions">
                 <span class="section-meta" id="transaction-meta"></span>
                 <button class="button-secondary" type="button" data-clear-filters="transactions">Clear filters</button>
+                <button class="button-primary" type="button" id="import-transactions-button">Import CSV</button>
               </div>
             </div>
             <div class="table-frame">
               <table class="filterable-table transactions-table">
                 <thead id="transactions-head"></thead>
                 <tbody id="transactions-body">
-                  <tr><td colspan="9" class="loading-cell">Loading your transactions…</td></tr>
+                  <tr><td colspan="11" class="loading-cell">Loading your transactions…</td></tr>
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section class="content-section expenses-section category-page" id="expenses" aria-labelledby="expenses-title" data-category-page="expenses" hidden>
+            <div class="section-heading">
+              <div><p class="eyebrow">RECEIPTS AND SPENDING</p><h2 id="expenses-title">Expenses</h2></div>
+              <div class="section-actions">
+                <label class="expense-month-control" for="expense-month">Month</label>
+                <select id="expense-month" aria-label="Filter expenses by month"></select>
+                <span class="section-meta" id="receipt-meta"></span>
+                <button class="button-primary" type="button" id="capture-receipt-button">+ Capture receipt</button>
+              </div>
+            </div>
+            <div class="metrics expense-metrics">
+              <article class="metric-card principal-card">
+                <div class="metric-top"><span>RECEIPT TOTALS</span><span class="metric-icon green-icon">$</span></div>
+                <strong id="expense-total" class="metric-value">—</strong>
+                <div class="metric-footer muted-footer">For the selected month</div>
+              </article>
+              <article class="metric-card">
+                <div class="metric-top"><span>CATEGORIZED ITEMS</span><span class="metric-icon">▧</span></div>
+                <strong id="expense-item-count" class="metric-value">—</strong>
+                <div class="metric-footer muted-footer" id="expense-item-total">Receipt line items</div>
+              </article>
+              <article class="metric-card">
+                <div class="metric-top"><span>NEEDS REVIEW</span><span class="metric-icon amber-icon">◷</span></div>
+                <strong id="receipt-review-count" class="metric-value">—</strong>
+                <div class="metric-footer muted-footer">Uploaded receipts awaiting review</div>
+              </article>
+            </div>
+            <section class="content-section">
+              <div class="section-heading">
+                <div><p class="eyebrow">WHERE IT GOES</p><h2>By category</h2></div>
+              </div>
+              <div class="table-frame">
+                <table class="filterable-table expense-category-table">
+                  <thead><tr><th>CATEGORY</th><th>LINE ITEMS</th><th>TOTAL</th></tr></thead>
+                  <tbody id="expense-categories-body"><tr><td colspan="3" class="loading-cell">Loading expenses…</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="content-section">
+              <div class="section-heading">
+                <div><p class="eyebrow">PURCHASE DETAILS</p><h2>Receipt line items</h2></div>
+                <span class="section-meta" id="expense-items-meta"></span>
+              </div>
+              <div class="table-frame">
+                <table class="filterable-table expense-item-table">
+                  <thead id="expense-items-head"></thead>
+                  <tbody id="expense-items-body"><tr><td colspan="7" class="loading-cell">Loading expenses…</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="content-section">
+              <div class="section-heading">
+                <div><p class="eyebrow">UPLOADS</p><h2>Receipts</h2></div>
+                <span class="section-meta" id="receipts-count"></span>
+              </div>
+              <div class="table-frame">
+                <table class="filterable-table receipt-table">
+                  <thead id="receipts-head"></thead>
+                  <tbody id="receipts-body"><tr><td colspan="7" class="loading-cell">Loading receipts…</td></tr></tbody>
+                </table>
+              </div>
+            </section>
           </section>
 
           <footer class="page-footer"><span>FINWISE</span><span>Private by design. Built for your peace of mind.</span></footer>
@@ -431,6 +497,111 @@
         </div>
       </form>
     </dialog>
+    <dialog id="transaction-import-dialog" class="renew-dialog wide-dialog" aria-labelledby="transaction-import-title">
+      <form id="transaction-import-form">
+        <div class="dialog-heading">
+          <div class="dialog-icon" aria-hidden="true">⇄</div>
+          <button class="dialog-close" type="button" id="close-transaction-import" aria-label="Close transaction import">×</button>
+          <p class="eyebrow">BANK STATEMENT</p>
+          <h2 id="transaction-import-title">Import transactions</h2>
+          <p class="dialog-copy">Choose an account and map the CSV columns. Files are processed in this app and are not sent to an AI service.</p>
+        </div>
+        <div id="transaction-import-error" class="notice error-notice" role="alert" hidden></div>
+        <div class="form-grid">
+          <label class="form-field full-field">
+            <span>Account</span>
+            <select name="accountId" id="transaction-import-account" required></select>
+          </label>
+          <label class="form-field full-field">
+            <span>Bank CSV file</span>
+            <input name="csvFile" id="transaction-csv-file" type="file" accept=".csv,text/csv" required>
+            <small>CSV files up to 2 MB. Up to 2,000 transactions per import.</small>
+          </label>
+        </div>
+        <div id="transaction-mapping" class="mapping-panel" hidden>
+          <h3>Map columns</h3>
+          <div class="form-grid mapping-grid">
+            <label class="form-field"><span>Date</span><select data-csv-map="date" required></select></label>
+            <label class="form-field"><span>Description</span><select data-csv-map="description" required></select></label>
+            <label class="form-field"><span>Amount column</span><select data-csv-map="amount"></select></label>
+            <label class="form-field"><span>Direction column <small>Optional</small></span><select data-csv-map="direction"></select></label>
+            <label class="form-field"><span>Debit column <small>Optional</small></span><select data-csv-map="debit"></select></label>
+            <label class="form-field"><span>Credit column <small>Optional</small></span><select data-csv-map="credit"></select></label>
+            <label class="form-field"><span>Category <small>Optional</small></span><select data-csv-map="category"></select></label>
+            <label class="form-field"><span>Bank transaction ID <small>Recommended</small></span><select data-csv-map="sourceId"></select></label>
+          </div>
+          <p class="mapping-help">Map either one signed Amount column, or Debit and Credit columns. Positive signed amounts default to Income; negative amounts default to Outcome.</p>
+          <div id="transaction-import-preview" class="import-preview"></div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="button-secondary" id="cancel-transaction-import">Cancel</button>
+          <button type="submit" class="button-primary" id="submit-transaction-import" disabled>Import transactions <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="receipt-upload-dialog" class="renew-dialog" aria-labelledby="receipt-upload-title">
+      <form id="receipt-upload-form">
+        <div class="dialog-heading">
+          <div class="dialog-icon" aria-hidden="true">▧</div>
+          <button class="dialog-close" type="button" id="close-receipt-upload" aria-label="Close receipt upload">×</button>
+          <p class="eyebrow">PHONE RECEIPT CAPTURE</p>
+          <h2 id="receipt-upload-title">Capture a receipt</h2>
+          <p class="dialog-copy">Create a one-time QR link, scan it with your phone, and photograph or upload the receipt. The link expires after 15 minutes.</p>
+        </div>
+        <div id="receipt-upload-error" class="notice error-notice" role="alert" hidden></div>
+        <label class="form-field full-field">
+          <span>Account used for the purchase</span>
+          <select name="accountId" id="receipt-upload-account" required></select>
+        </label>
+        <div id="receipt-qr-result" class="receipt-qr-result" hidden>
+          <img id="receipt-qr-image" alt="One-time receipt upload QR code">
+          <p id="receipt-qr-expiration"></p>
+          <a id="receipt-upload-link" target="_blank" rel="noopener noreferrer">Open upload page</a>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="button-secondary" id="cancel-receipt-upload">Close</button>
+          <button type="submit" class="button-primary" id="create-receipt-qr">Create QR code</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="receipt-review-dialog" class="renew-dialog wide-dialog" aria-labelledby="receipt-review-title">
+      <form id="receipt-review-form">
+        <div class="dialog-heading">
+          <div class="dialog-icon" aria-hidden="true">✓</div>
+          <button class="dialog-close" type="button" id="close-receipt-review" aria-label="Close receipt review">×</button>
+          <p class="eyebrow">REVIEW RECEIPT</p>
+          <h2 id="receipt-review-title">Receipt details</h2>
+          <p id="receipt-review-account" class="dialog-copy"></p>
+        </div>
+        <div id="receipt-review-error" class="notice error-notice" role="alert" hidden></div>
+        <div class="receipt-review-layout">
+          <div class="receipt-preview">
+            <img id="receipt-review-image" alt="Uploaded receipt preview" hidden>
+            <p id="receipt-review-pdf" hidden>This receipt is a PDF.</p>
+            <a id="receipt-review-file-link" target="_blank" rel="noopener noreferrer">Open original file</a>
+          </div>
+          <div class="receipt-review-fields">
+            <div class="form-grid">
+              <label class="form-field"><span>Merchant</span><input name="merchant" type="text" maxlength="200" required></label>
+              <label class="form-field"><span>Receipt date</span><input name="receiptDate" type="date" required></label>
+              <label class="form-field"><span>Receipt total</span><div class="input-prefix"><span>$</span><input name="total" type="number" min="0" step="0.01" required></div></label>
+              <label class="form-field full-field"><span>Matching bank transaction</span><select name="transactionId" id="receipt-transaction-match"></select><small>Suggestions match the selected account, date, and amount. You can change the match.</small></label>
+            </div>
+            <div class="expense-line-heading">
+              <h3>Expense line items</h3>
+              <button type="button" class="button-secondary" id="add-expense-line">+ Add line</button>
+            </div>
+            <p class="mapping-help">Include tax, tip, or discounts as line items if needed so categories reflect the receipt total.</p>
+            <div id="receipt-expense-lines" class="receipt-expense-lines"></div>
+            <p id="receipt-line-total-note" class="mapping-help"></p>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="button-secondary" id="cancel-receipt-review">Cancel</button>
+          <button type="submit" class="button-primary" id="save-receipt-review">Save reviewed receipt</button>
+        </div>
+      </form>
+    </dialog>
     <div class="login-screen" id="login-screen">
       <form class="login-card" id="login-form">
         <a class="brand login-brand" href="/" aria-label="Finance home">
@@ -456,7 +627,9 @@
       <option value="LLP"></option>
       <option value="Other"></option>
     </datalist>
+    <datalist id="expense-category-options"></datalist>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="/csv.js" defer></script>
     <script src="/app.js" defer></script>
   </body>
 </html>

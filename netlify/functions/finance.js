@@ -1,3 +1,4 @@
+const { createHash } = require("node:crypto");
 const { neon } = require("@neondatabase/serverless");
 const { getAuthConfig, isAuthenticated } = require("./auth-utils");
 
@@ -149,6 +150,10 @@ async function listFinance(sql) {
         t."AMOUNT",
         t."DIRECTION",
         t."CATEGORY",
+        t."DESCRIPTION",
+        t."SOURCE",
+        t."SOURCE ID",
+        t."IMPORT ID",
         a."BANK NAME" AS bank_name,
         a."ACCOUNT HOLDER" AS account_holder,
         a."ACCOUNT NUMBER" AS account_number,
@@ -160,6 +165,166 @@ async function listFinance(sql) {
   ]);
 
   return { accounts, deposits, withdrawals, transactions };
+}
+
+function importKey(parts) {
+  return createHash("sha256").update(parts.join("\u001f")).digest("hex");
+}
+
+async function importTransactions(sql, body) {
+  const accountId = Number(body.accountId);
+  const fileName = typeof body.fileName === "string"
+    ? body.fileName.trim().replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 255)
+    : "";
+  const rows = body.rows;
+  if (!Number.isSafeInteger(accountId) || accountId < 1) {
+    return respond(400, { error: "Choose the account this CSV belongs to." });
+  }
+  if (!fileName) {
+    return respond(400, { error: "Choose a valid CSV file name." });
+  }
+  if (!Array.isArray(rows) || rows.length < 1 || rows.length > 2000) {
+    return respond(400, { error: "Import between 1 and 2,000 transaction rows at a time." });
+  }
+
+  const occurrences = new Map();
+  const normalizedRows = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object" || Array.isArray(row) ||
+        !validDate(row.transactionDate) ||
+        !validAmount(row.amount) ||
+        !["Income", "Outcome"].includes(row.direction) ||
+        typeof row.description !== "string" ||
+        row.description.trim().length > 500 ||
+        (row.category !== undefined &&
+          (typeof row.category !== "string" || row.category.trim().length > 100)) ||
+        (row.sourceId !== undefined && row.sourceId !== null &&
+          (typeof row.sourceId !== "string" || row.sourceId.trim().length > 200))) {
+      return respond(400, { error: "A CSV row has an invalid date, amount, direction, description, category, or source ID." });
+    }
+
+    const description = row.description.trim();
+    const amount = Number(row.amount).toFixed(2);
+    const direction = row.direction;
+    const sourceId = typeof row.sourceId === "string" ? row.sourceId.trim() : "";
+    const normalizedCategory = row.category?.trim() || "Uncategorized";
+    const fallbackParts = [
+      row.transactionDate,
+      amount,
+      direction,
+      description.replace(/\s+/g, " ").toLowerCase(),
+    ];
+    const fallback = fallbackParts.join("\u001f");
+    const occurrence = occurrences.get(fallback) || 0;
+    occurrences.set(fallback, occurrence + 1);
+    normalizedRows.push({
+      transactionDate: row.transactionDate,
+      amount,
+      direction,
+      category: normalizedCategory,
+      description,
+      sourceId: sourceId || null,
+      importKey: importKey(sourceId ? ["id", sourceId] : [...fallbackParts, String(occurrence)]),
+    });
+  }
+
+  try {
+    const result = await sql`
+      WITH selected_account AS MATERIALIZED (
+        SELECT id
+        FROM "FINANCE"."ACCOUNT"
+        WHERE id = ${accountId}
+          AND (
+            LOWER(BTRIM("TYPE")) LIKE '%chequing%'
+            OR LOWER(BTRIM("TYPE")) LIKE '%checking%'
+            OR LOWER(BTRIM("TYPE")) LIKE '%saving%'
+            OR LOWER(BTRIM("TYPE")) LIKE '%credit card%'
+          )
+      ),
+      import_batch AS (
+        INSERT INTO "FINANCE"."TRANSACTION IMPORTS" (
+          "ACCOUNT ID",
+          "FILE NAME",
+          "ROWS RECEIVED"
+        )
+        SELECT id, ${fileName}, ${normalizedRows.length}
+        FROM selected_account
+        RETURNING id, "ACCOUNT ID"
+      ),
+      incoming AS MATERIALIZED (
+        SELECT *
+        FROM jsonb_to_recordset(${JSON.stringify(normalizedRows)}::jsonb) AS row_data(
+          "transactionDate" date,
+          amount numeric,
+          direction text,
+          category text,
+          description text,
+          "sourceId" text,
+          "importKey" text
+        )
+      ),
+      inserted AS (
+        INSERT INTO "FINANCE"."TRANSACTIONS" (
+          "ACCOUNT ID",
+          "TRANSACTION DATE",
+          "AMOUNT",
+          "DIRECTION",
+          "CATEGORY",
+          "DESCRIPTION",
+          "SOURCE",
+          "SOURCE ID",
+          "IMPORT KEY",
+          "IMPORT ID"
+        )
+        SELECT
+          import_batch."ACCOUNT ID",
+          incoming."transactionDate",
+          incoming.amount,
+          incoming.direction,
+          incoming.category,
+          incoming.description,
+          'CSV',
+          incoming."sourceId",
+          incoming."importKey",
+          import_batch.id
+        FROM import_batch
+        CROSS JOIN incoming
+        ON CONFLICT ("ACCOUNT ID", "IMPORT KEY")
+          WHERE "IMPORT KEY" IS NOT NULL
+          DO NOTHING
+        RETURNING id
+      ),
+      batch_stats AS (
+        UPDATE "FINANCE"."TRANSACTION IMPORTS" AS batch
+        SET
+          "ROWS INSERTED" = (SELECT COUNT(*) FROM inserted),
+          "ROWS DUPLICATE" = ${normalizedRows.length} - (SELECT COUNT(*) FROM inserted)
+        FROM import_batch
+        WHERE batch.id = import_batch.id
+        RETURNING batch.id
+      )
+      SELECT
+        batch_stats.id AS "importId",
+        (SELECT COUNT(*) FROM inserted)::integer AS "insertedRows",
+        ${normalizedRows.length} - (SELECT COUNT(*) FROM inserted)::integer AS "duplicateRows"
+      FROM batch_stats
+    `;
+
+    if (!result[0]) {
+      return respond(409, {
+        error: "The selected account was not found or is not a chequing, savings, or credit card account.",
+      });
+    }
+    return respond(201, result[0]);
+  } catch (error) {
+    console.error("Could not import transactions", error);
+    const sqlState = typeof error?.code === "string" && /^\d{5}$/.test(error.code)
+      ? ` (SQLSTATE ${error.code})`
+      : "";
+    return respond(500, {
+      error: `The transaction import could not be saved${sqlState}. Run db/migrations/005_transactions_receipts_expenses.sql and check the database permissions.`,
+    });
+  }
 }
 
 async function createAccount(sql, body) {
@@ -1011,6 +1176,9 @@ exports.handler = async (event) => {
     }
     if (body.action === "createAccount") {
       return await createAccount(sql, body);
+    }
+    if (body.action === "importTransactions") {
+      return await importTransactions(sql, body);
     }
     if (body.action === "createDeposit") {
       return await createDeposit(sql, body);
