@@ -1,5 +1,5 @@
 const { neon } = require("@neondatabase/serverless");
-const { getStore } = require("@netlify/blobs");
+const { connectLambda, getStore } = require("@netlify/blobs");
 const { getAuthConfig, isAuthenticated } = require("./auth-utils");
 
 function respond(statusCode, body) {
@@ -45,6 +45,7 @@ exports.handler = async (event) => {
     `;
     if (!rows[0]) return respond(404, { error: "Receipt not found." });
 
+    connectLambda(event);
     const file = await getStore("finance-receipts").get(rows[0]["FILE KEY"], {
       type: "arrayBuffer",
     });

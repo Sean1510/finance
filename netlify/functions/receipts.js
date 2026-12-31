@@ -1,6 +1,6 @@
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { neon } = require("@neondatabase/serverless");
-const { getStore } = require("@netlify/blobs");
+const { connectLambda, getStore } = require("@netlify/blobs");
 const QRCode = require("qrcode");
 const { getAuthConfig, isAuthenticated } = require("./auth-utils");
 
@@ -409,7 +409,10 @@ exports.handler = async (event) => {
     if (body.action === "createUploadSession") {
       return await createUploadSession(sql, event, body);
     }
-    if (body.action === "uploadReceipt") return await uploadReceipt(sql, body);
+    if (body.action === "uploadReceipt") {
+      connectLambda(event);
+      return await uploadReceipt(sql, body);
+    }
     if (body.action === "saveReceiptReview") return await saveReceiptReview(sql, body);
     return respond(400, { error: "Choose a valid receipt action." });
   } catch (error) {

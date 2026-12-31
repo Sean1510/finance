@@ -32,6 +32,7 @@ Module._load = function (request, parent, isMain) {
   }
   if (request === "@netlify/blobs") {
     return {
+      connectLambda: () => {},
       getStore: () => ({
         set: async (key, data, options) => {
           storedBlobs.push({ key, data, options });
