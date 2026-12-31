@@ -49,6 +49,12 @@ function validPositiveId(value) {
       Number.isSafeInteger(Number(value)) && Number(value) > 0);
 }
 
+function sqlStateSuffix(error) {
+  return typeof error?.code === "string" && /^\d{5}$/.test(error.code)
+    ? ` (SQLSTATE ${error.code})`
+    : "";
+}
+
 function accountSaveError(error) {
   if (error?.code === "42703") {
     return "The FINANCE.ACCOUNT table is missing account-detail columns. Run db/migrations/001_add_account_details.sql in the Neon SQL Editor, then try again.";
@@ -498,8 +504,8 @@ async function saveTransactionLinks(sql, body) {
   }
 
   const links = normalizedDepositIds.length
-    ? normalizedDepositIds.map((id) => ({ depositId: id, withdrawalId: null }))
-    : normalizedWithdrawalIds.map((id) => ({ depositId: null, withdrawalId: id }));
+    ? normalizedDepositIds.map((id) => ({ "DEPOSIT ID": id, "WITHDRAWL ID": null }))
+    : normalizedWithdrawalIds.map((id) => ({ "DEPOSIT ID": null, "WITHDRAWL ID": id }));
   try {
     await sql.transaction([
       sql`
@@ -1322,10 +1328,24 @@ exports.handler = async (event) => {
       return await importTransactions(sql, body);
     }
     if (body.action === "updateTransactionCategories") {
-      return await updateTransactionCategories(sql, body);
+      try {
+        return await updateTransactionCategories(sql, body);
+      } catch (error) {
+        console.error("Could not update transaction categories", error);
+        return respond(500, {
+          error: `The transaction categories could not be updated${sqlStateSuffix(error)}. Check the database connection and permissions.`,
+        });
+      }
     }
     if (body.action === "saveTransactionLinks") {
-      return await saveTransactionLinks(sql, body);
+      try {
+        return await saveTransactionLinks(sql, body);
+      } catch (error) {
+        console.error("Could not save transaction matches", error);
+        return respond(500, {
+          error: `The transaction matches could not be saved${sqlStateSuffix(error)}. Check db/migrations/006_transaction_links.sql and the database permissions.`,
+        });
+      }
     }
     if (body.action === "createDeposit") {
       return await createDeposit(sql, body);

@@ -343,8 +343,8 @@ test("transaction can match several same-account withdrawals", async () => {
   assert.match(transactionQueries[1].text, /INSERT INTO "FINANCE"\."TRANSACTION LINKS"/);
   const insertedLinks = JSON.parse(transactionQueries[1].values[1]);
   assert.deepEqual(insertedLinks, [
-    { depositId: null, withdrawalId: 7 },
-    { depositId: null, withdrawalId: 8 },
+    { "DEPOSIT ID": null, "WITHDRAWL ID": 7 },
+    { "DEPOSIT ID": null, "WITHDRAWL ID": 8 },
   ]);
   sqlResponseQueue = null;
 });
@@ -368,7 +368,7 @@ test("an Outcome transaction can be matched to one deposit", async () => {
   assert.equal(response.statusCode, 200);
   assert.deepEqual(JSON.parse(response.body), { transactionId: 89, linkedCount: 1 });
   assert.deepEqual(JSON.parse(transactionQueries[1].values[1]), [
-    { depositId: 44, withdrawalId: null },
+    { "DEPOSIT ID": 44, "WITHDRAWL ID": null },
   ]);
   sqlResponseQueue = null;
 });
