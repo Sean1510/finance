@@ -152,11 +152,22 @@
                 <button class="button-primary" type="button" id="import-transactions-button">Import CSV</button>
               </div>
             </div>
+            <div class="transaction-bulk-toolbar">
+              <button class="button-secondary" type="button" id="select-visible-transactions">Select visible</button>
+              <label class="transaction-category-control" for="transaction-bulk-category">
+                <span>Set category</span>
+                <select id="transaction-bulk-category" aria-label="Category to apply to selected transactions">
+                  <option value="">Choose category…</option>
+                </select>
+              </label>
+              <button class="button-primary" type="button" id="update-transaction-categories" disabled>Update selected</button>
+              <span id="transaction-selected-count" class="section-meta">No transactions selected</span>
+            </div>
             <div class="table-frame">
               <table class="filterable-table transactions-table">
                 <thead id="transactions-head"></thead>
                 <tbody id="transactions-body">
-                  <tr><td colspan="11" class="loading-cell">Loading your transactions…</td></tr>
+                  <tr><td colspan="13" class="loading-cell">Loading your transactions…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -599,6 +610,30 @@
         <div class="dialog-actions">
           <button type="button" class="button-secondary" id="cancel-receipt-review">Cancel</button>
           <button type="submit" class="button-primary" id="save-receipt-review">Save reviewed receipt</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="transaction-link-dialog" class="renew-dialog wide-dialog" aria-labelledby="transaction-link-title">
+      <form id="transaction-link-form">
+        <div class="dialog-heading">
+          <div class="dialog-icon" aria-hidden="true">⇄</div>
+          <button class="dialog-close" type="button" id="close-transaction-link" aria-label="Close transaction matching">×</button>
+          <p class="eyebrow">DEPOSIT AND WITHDRAWAL MATCHING</p>
+          <h2 id="transaction-link-title">Match bank transaction</h2>
+          <p id="transaction-link-details" class="dialog-copy"></p>
+        </div>
+        <div id="transaction-link-error" class="notice error-notice" role="alert" hidden></div>
+        <p class="mapping-help">Suggestions have the same date and amount. Deposits match Outcome transactions; withdrawals match Income transactions. You can choose other records manually.</p>
+        <label class="form-field full-field">
+          <span>Find a deposit or withdrawal</span>
+          <input id="transaction-link-search" type="search" placeholder="Search certificate, type, date, or amount">
+        </label>
+        <div id="transaction-link-options" class="transaction-link-options"></div>
+        <p id="transaction-link-summary" class="mapping-help"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button-secondary" id="clear-transaction-links">Clear matches</button>
+          <button type="button" class="button-secondary" id="cancel-transaction-link">Cancel</button>
+          <button type="submit" class="button-primary" id="save-transaction-links">Save matches</button>
         </div>
       </form>
     </dialog>

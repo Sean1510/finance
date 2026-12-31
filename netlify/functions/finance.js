@@ -43,6 +43,12 @@ function validBalance(value) {
     Number.isFinite(Number(value));
 }
 
+function validPositiveId(value) {
+  return (typeof value === "number" && Number.isSafeInteger(value) && value > 0) ||
+    (typeof value === "string" && /^\d+$/.test(value) &&
+      Number.isSafeInteger(Number(value)) && Number(value) > 0);
+}
+
 function accountSaveError(error) {
   if (error?.code === "42703") {
     return "The FINANCE.ACCOUNT table is missing account-detail columns. Run db/migrations/001_add_account_details.sql in the Neon SQL Editor, then try again.";
@@ -76,7 +82,7 @@ function getDatabase() {
 }
 
 async function listFinance(sql) {
-  const [accounts, deposits, withdrawals, transactions] = await Promise.all([
+  const [accounts, deposits, withdrawals, transactions, transactionLinks] = await Promise.all([
     sql`
       SELECT
         id,
@@ -126,6 +132,7 @@ async function listFinance(sql) {
       SELECT
         w.id,
         w."GIC",
+        w."DESTINATION ACCOUNT ID",
         w."TRANSACTION DATE",
         w."PARTIAL REDEEM INDICATOR",
         w."PRINCIPAL WITHDRAWN",
@@ -154,6 +161,11 @@ async function listFinance(sql) {
         t."SOURCE",
         t."SOURCE ID",
         t."IMPORT ID",
+        EXISTS (
+          SELECT 1
+          FROM "FINANCE"."RECEIPTS" AS receipt
+          WHERE receipt."TRANSACTION ID" = t.id
+        ) AS receipt_matched,
         a."BANK NAME" AS bank_name,
         a."ACCOUNT HOLDER" AS account_holder,
         a."ACCOUNT NUMBER" AS account_number,
@@ -162,9 +174,23 @@ async function listFinance(sql) {
       JOIN "FINANCE"."ACCOUNT" AS a ON a.id = t."ACCOUNT ID"
       ORDER BY t."TRANSACTION DATE" DESC, t.id DESC
     `,
+    sql`
+      SELECT
+        link."TRANSACTION ID",
+        link."DEPOSIT ID",
+        link."WITHDRAWL ID",
+        linked_deposit."CERTIFICATE NUMBER" AS certificate_number,
+        linked_deposit."GIC TYPE" AS certificate_type,
+        withdrawal."GIC" AS withdrawal_deposit_id
+      FROM "FINANCE"."TRANSACTION LINKS" AS link
+      LEFT JOIN "FINANCE"."WITHDRAWL" AS withdrawal ON withdrawal.id = link."WITHDRAWL ID"
+      LEFT JOIN "FINANCE"."DEPOSIT" AS linked_deposit
+        ON linked_deposit.id = COALESCE(link."DEPOSIT ID", withdrawal."GIC")
+      ORDER BY link."TRANSACTION ID", link.id
+    `,
   ]);
 
-  return { accounts, deposits, withdrawals, transactions };
+  return { accounts, deposits, withdrawals, transactions, transactionLinks };
 }
 
 function importKey(parts) {
@@ -325,6 +351,185 @@ async function importTransactions(sql, body) {
       error: `The transaction import could not be saved${sqlState}. Run db/migrations/005_transactions_receipts_expenses.sql and check the database permissions.`,
     });
   }
+}
+
+async function updateTransactionCategories(sql, body) {
+  const ids = body.transactionIds;
+  const category = typeof body.category === "string" ? body.category.trim() : "";
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 2000 ||
+      ids.some((id) => !validPositiveId(id)) ||
+      new Set(ids.map(Number)).size !== ids.length) {
+    return respond(400, { error: "Select between 1 and 2,000 unique transactions." });
+  }
+  if (!category || category.length > 100) {
+    return respond(400, { error: "Choose a transaction category up to 100 characters." });
+  }
+
+  const normalizedIds = ids.map(Number);
+  const result = await sql`
+    WITH requested AS MATERIALIZED (
+      SELECT value::integer AS id
+      FROM jsonb_array_elements_text(${JSON.stringify(normalizedIds)}::jsonb)
+    ),
+    eligible AS MATERIALIZED (
+      SELECT tx.id
+      FROM "FINANCE"."TRANSACTIONS" AS tx
+      JOIN requested ON requested.id = tx.id
+    ),
+    updated AS (
+      UPDATE "FINANCE"."TRANSACTIONS" AS tx
+      SET "CATEGORY" = ${category}
+      WHERE tx.id IN (SELECT id FROM eligible)
+        AND (SELECT COUNT(*) FROM eligible) = ${normalizedIds.length}
+      RETURNING tx.id
+    )
+    SELECT (SELECT COUNT(*) FROM updated)::integer AS "updatedCount"
+  `;
+  const updatedCount = Number(result[0]?.updatedCount || 0);
+  if (updatedCount !== normalizedIds.length) {
+    return respond(404, { error: "Some selected transactions no longer exist. Refresh and try again." });
+  }
+  return respond(200, { updatedCount, category });
+}
+
+async function saveTransactionLinks(sql, body) {
+  if (!validPositiveId(body.transactionId)) {
+    return respond(400, { error: "Choose a valid transaction." });
+  }
+  const transactionId = Number(body.transactionId);
+  const depositIds = body.depositIds;
+  const withdrawalIds = body.withdrawalIds;
+  if (!Array.isArray(depositIds) || !Array.isArray(withdrawalIds) ||
+      depositIds.length > 1 || withdrawalIds.length > 50 ||
+      depositIds.some((id) => !validPositiveId(id)) ||
+      withdrawalIds.some((id) => !validPositiveId(id)) ||
+      new Set(depositIds.map(Number)).size !== depositIds.length ||
+      new Set(withdrawalIds.map(Number)).size !== withdrawalIds.length ||
+      (depositIds.length > 0 && withdrawalIds.length > 0)) {
+    return respond(400, { error: "Choose one deposit or up to 50 withdrawals to match." });
+  }
+
+  const normalizedDepositIds = depositIds.map(Number);
+  const normalizedWithdrawalIds = withdrawalIds.map(Number);
+  const transactionRows = await sql`
+    SELECT id, "ACCOUNT ID", "DIRECTION"
+    FROM "FINANCE"."TRANSACTIONS"
+    WHERE id = ${transactionId}
+  `;
+  const transaction = transactionRows[0];
+  if (!transaction) return respond(404, { error: "Transaction not found." });
+
+  if (normalizedDepositIds.length || normalizedWithdrawalIds.length) {
+    const expectedDirection = normalizedDepositIds.length ? "Outcome" : "Income";
+    if (transaction.DIRECTION !== expectedDirection) {
+      return respond(409, {
+        error: normalizedDepositIds.length
+          ? "Only an Outcome transaction can be matched to a deposit."
+          : "Only an Income transaction can be matched to withdrawals.",
+      });
+    }
+
+    const receiptRows = await sql`
+      SELECT id
+      FROM "FINANCE"."RECEIPTS"
+      WHERE "TRANSACTION ID" = ${transactionId}
+    `;
+    if (receiptRows[0]) {
+      return respond(409, { error: "This transaction is already matched to a receipt." });
+    }
+
+    const recordRows = normalizedDepositIds.length
+      ? await sql`
+        SELECT
+          id,
+          "ACCOUNT ID" AS source_account_id,
+          "CERTIFICATE NUMBER" AS certificate_number
+        FROM "FINANCE"."DEPOSIT"
+        WHERE id IN (
+          SELECT value::integer
+          FROM jsonb_array_elements_text(${JSON.stringify(normalizedDepositIds)}::jsonb)
+        )
+      `
+      : await sql`
+        SELECT
+          withdrawal.id,
+          deposit."ACCOUNT ID" AS source_account_id,
+          deposit."CERTIFICATE NUMBER" AS certificate_number
+        FROM "FINANCE"."WITHDRAWL" AS withdrawal
+        JOIN "FINANCE"."DEPOSIT" AS deposit ON deposit.id = withdrawal."GIC"
+        WHERE withdrawal.id IN (
+          SELECT value::integer
+          FROM jsonb_array_elements_text(${JSON.stringify(normalizedWithdrawalIds)}::jsonb)
+        )
+      `;
+    const expectedCount = normalizedDepositIds.length || normalizedWithdrawalIds.length;
+    if (recordRows.length !== expectedCount) {
+      return respond(404, { error: "Some selected deposits or withdrawals no longer exist. Refresh and try again." });
+    }
+    if (normalizedWithdrawalIds.length &&
+        (new Set(recordRows.map((row) => String(row.source_account_id))).size !== 1 ||
+         new Set(recordRows.map((row) => String(row.certificate_number || ""))).size !== recordRows.length)) {
+      return respond(409, {
+        error: "A combined transaction can only match withdrawals from the same account with different certificate numbers.",
+      });
+    }
+
+    const linkedElsewhere = await sql`
+      WITH requested_deposits AS MATERIALIZED (
+        SELECT value::integer AS id
+        FROM jsonb_array_elements_text(${JSON.stringify(normalizedDepositIds)}::jsonb)
+      ),
+      requested_withdrawals AS MATERIALIZED (
+        SELECT value::integer AS id
+        FROM jsonb_array_elements_text(${JSON.stringify(normalizedWithdrawalIds)}::jsonb)
+      )
+      SELECT id
+      FROM "FINANCE"."TRANSACTION LINKS"
+      WHERE "TRANSACTION ID" <> ${transactionId}
+        AND (
+          "DEPOSIT ID" IN (SELECT id FROM requested_deposits)
+          OR "WITHDRAWL ID" IN (SELECT id FROM requested_withdrawals)
+        )
+      LIMIT 1
+    `;
+    if (linkedElsewhere[0]) {
+      return respond(409, { error: "A selected deposit or withdrawal is already matched to another transaction." });
+    }
+  }
+
+  const links = normalizedDepositIds.length
+    ? normalizedDepositIds.map((id) => ({ depositId: id, withdrawalId: null }))
+    : normalizedWithdrawalIds.map((id) => ({ depositId: null, withdrawalId: id }));
+  try {
+    await sql.transaction([
+      sql`
+        DELETE FROM "FINANCE"."TRANSACTION LINKS"
+        WHERE "TRANSACTION ID" = ${transactionId}
+      `,
+      ...(links.length ? [sql`
+        INSERT INTO "FINANCE"."TRANSACTION LINKS" (
+          "TRANSACTION ID",
+          "DEPOSIT ID",
+          "WITHDRAWL ID"
+        )
+        SELECT
+          ${transactionId},
+          requested."DEPOSIT ID",
+          requested."WITHDRAWL ID"
+        FROM jsonb_to_recordset(${JSON.stringify(links)}::jsonb) AS requested(
+          "DEPOSIT ID" integer,
+          "WITHDRAWL ID" integer
+        )
+      `] : []),
+    ]);
+  } catch (error) {
+    if (error?.code === "23505") {
+      return respond(409, { error: "A selected deposit or withdrawal was matched elsewhere. Refresh and try again." });
+    }
+    throw error;
+  }
+
+  return respond(200, { transactionId, linkedCount: links.length });
 }
 
 async function createAccount(sql, body) {
@@ -555,6 +760,7 @@ async function createDeposit(sql, body) {
           "PROJECTED MATURITY VALUE",
           "REDEEMABLE",
           "ACCOUNT ID",
+          "FUNDING ACCOUNT ID",
           "CURRENT MATURITY INSTRUCTIONS",
           "DEPOSITED TO BANK ACCOUNT",
           "ISSUE DATE"
@@ -569,6 +775,7 @@ async function createDeposit(sql, body) {
           ${projected}::numeric,
           ${redeemable}::boolean,
           deposit_account.id,
+          funding_account.id,
           ${maturityInstructions},
           CASE WHEN ${needsDestination}::boolean THEN destination_account.id ELSE NULL END,
           ${issueDate}::date
@@ -596,28 +803,8 @@ async function createDeposit(sql, body) {
         )
         RETURNING id
       ),
-      funding_transaction AS (
-        INSERT INTO "FINANCE"."TRANSACTIONS" (
-          "ACCOUNT ID",
-          "TRANSACTION DATE",
-          "AMOUNT",
-          "DIRECTION",
-          "CATEGORY"
-        )
-        SELECT
-          funding_account.id,
-          ${issueDate}::date,
-          ${principal}::numeric,
-          'Outcome',
-          'Savings/investments'
-        FROM created
-        CROSS JOIN funding_account
-        RETURNING id
-      )
-      SELECT created.id AS "depositId",
-             funding_transaction.id AS "transactionId"
+      SELECT created.id AS "depositId"
       FROM created
-      CROSS JOIN funding_transaction
     `;
 
     if (!result[0]) {
@@ -626,17 +813,14 @@ async function createDeposit(sql, body) {
       });
     }
 
-    return respond(201, {
-      depositId: result[0].depositId,
-      transactionId: result[0].transactionId,
-    });
+    return respond(201, { depositId: result[0].depositId });
   } catch (error) {
     console.error("Could not create deposit", error);
     const sqlState = typeof error?.code === "string" && /^\d{5}$/.test(error.code)
       ? ` (SQLSTATE ${error.code})`
       : "";
     return respond(500, {
-      error: `The deposit could not be saved${sqlState}. Run db/migrations/004_deposit_certificate_and_securities.sql and check the FINANCE.DEPOSIT columns and database permissions.`,
+      error: `The deposit could not be saved${sqlState}. Run db/migrations/004_deposit_certificate_and_securities.sql and db/migrations/006_transaction_links.sql, then check the FINANCE.DEPOSIT columns and database permissions.`,
     });
   }
 }
@@ -863,6 +1047,7 @@ async function withdrawDeposit(sql, body) {
         new_withdrawal AS (
           INSERT INTO "FINANCE"."WITHDRAWL" (
             "GIC",
+            "DESTINATION ACCOUNT ID",
             "TRANSACTION DATE",
             "PARTIAL REDEEM INDICATOR",
             "PRINCIPAL WITHDRAWN",
@@ -871,6 +1056,7 @@ async function withdrawDeposit(sql, body) {
           )
           SELECT
             source.id,
+            destination.id,
             ${transactionDate}::date,
             ${isPartial}::boolean,
             ${principal}::numeric,
@@ -878,24 +1064,6 @@ async function withdrawDeposit(sql, body) {
             NULLIF(${trimmedPlan}, '')
           FROM source
           CROSS JOIN destination
-          RETURNING id
-        ),
-        new_transaction AS (
-          INSERT INTO "FINANCE"."TRANSACTIONS" (
-            "ACCOUNT ID",
-            "TRANSACTION DATE",
-            "AMOUNT",
-            "DIRECTION",
-            "CATEGORY"
-          )
-          SELECT
-            destination.id,
-            ${transactionDate}::date,
-            ${total}::numeric,
-            'Income',
-            'Account-to-account transfer'
-          FROM destination
-          CROSS JOIN new_withdrawal
           RETURNING id
         ),
         remaining_deposit AS (
@@ -933,16 +1101,13 @@ async function withdrawDeposit(sql, body) {
             source."ISSUE DATE"
           FROM source
           CROSS JOIN new_withdrawal
-          CROSS JOIN new_transaction
           WHERE ${isPartial}::boolean
           RETURNING id
         )
         SELECT
           new_withdrawal.id AS "withdrawalId",
-          remaining_deposit.id AS "remainingDepositId",
-          new_transaction.id AS "transactionId"
+          remaining_deposit.id AS "remainingDepositId"
         FROM new_withdrawal
-        CROSS JOIN new_transaction
         LEFT JOIN remaining_deposit ON true
       `,
     ]);
@@ -957,7 +1122,6 @@ async function withdrawDeposit(sql, body) {
     return respond(201, {
       withdrawalId: created.withdrawalId,
       remainingDepositId: created.remainingDepositId,
-      transactionId: created.transactionId,
     });
   } catch (error) {
     console.error("Could not withdraw deposit", error);
@@ -965,7 +1129,7 @@ async function withdrawDeposit(sql, body) {
       ? ` (SQLSTATE ${error.code})`
       : "";
     return respond(500, {
-      error: `The withdrawal could not be saved${sqlState}. Check the WITHDRAWL and TRANSACTIONS migrations and database permissions.`,
+      error: `The withdrawal could not be saved${sqlState}. Run db/migrations/002_withdrawal_details.sql and db/migrations/006_transaction_links.sql, then check the database permissions.`,
     });
   }
 }
@@ -1074,6 +1238,7 @@ async function withdrawCombinedDeposits(sql, body) {
         new_withdrawals AS (
           INSERT INTO "FINANCE"."WITHDRAWL" (
             "GIC",
+            "DESTINATION ACCOUNT ID",
             "TRANSACTION DATE",
             "PARTIAL REDEEM INDICATOR",
             "PRINCIPAL WITHDRAWN",
@@ -1082,6 +1247,7 @@ async function withdrawCombinedDeposits(sql, body) {
           )
           SELECT
             source.id,
+            destination.id,
             ${transactionDate}::date,
             false,
             source."PRINCIPAL VALUE",
@@ -1091,30 +1257,8 @@ async function withdrawCombinedDeposits(sql, body) {
           JOIN group_info ON group_info.account_id = source."ACCOUNT ID"
           CROSS JOIN destination
           RETURNING id, "TOTAL WITHDRAWN"
-        ),
-        new_transaction AS (
-          INSERT INTO "FINANCE"."TRANSACTIONS" (
-            "ACCOUNT ID",
-            "TRANSACTION DATE",
-            "AMOUNT",
-            "DIRECTION",
-            "CATEGORY"
-          )
-          SELECT
-            destination.id,
-            ${transactionDate}::date,
-            SUM(new_withdrawals."TOTAL WITHDRAWN"),
-            'Income',
-            'Account-to-account transfer'
-          FROM destination
-          CROSS JOIN new_withdrawals
-          GROUP BY destination.id
-          RETURNING id
         )
-        SELECT
-          new_transaction.id AS "transactionId",
-          (SELECT COUNT(*) FROM new_withdrawals) AS "withdrawalCount"
-        FROM new_transaction
+        SELECT (SELECT COUNT(*) FROM new_withdrawals)::integer AS "withdrawalCount"
       `,
     ]);
 
@@ -1126,17 +1270,14 @@ async function withdrawCombinedDeposits(sql, body) {
       });
     }
 
-    return respond(201, {
-      withdrawalCount: Number(created.withdrawalCount),
-      transactionId: created.transactionId,
-    });
+    return respond(201, { withdrawalCount: Number(created.withdrawalCount) });
   } catch (error) {
     console.error("Could not combine deposit withdrawals", error);
     const sqlState = typeof error?.code === "string" && /^\d{5}$/.test(error.code)
       ? ` (SQLSTATE ${error.code})`
       : "";
     return respond(500, {
-      error: `The combined withdrawal could not be saved${sqlState}. Check the WITHDRAWL and TRANSACTIONS migrations and database permissions.`,
+      error: `The combined withdrawal could not be saved${sqlState}. Run db/migrations/002_withdrawal_details.sql and db/migrations/006_transaction_links.sql, then check the database permissions.`,
     });
   }
 }
@@ -1179,6 +1320,12 @@ exports.handler = async (event) => {
     }
     if (body.action === "importTransactions") {
       return await importTransactions(sql, body);
+    }
+    if (body.action === "updateTransactionCategories") {
+      return await updateTransactionCategories(sql, body);
+    }
+    if (body.action === "saveTransactionLinks") {
+      return await saveTransactionLinks(sql, body);
     }
     if (body.action === "createDeposit") {
       return await createDeposit(sql, body);

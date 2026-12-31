@@ -223,6 +223,21 @@ tbody tr:last-child td { border-bottom: 0; }
 .combined-total-field input { width: 100%; height: 34px; padding: 0 8px; border: 1px solid #e2e8e3; border-radius: 6px; color: #344239; font-size: 10px; }
 .combined-total-field input:focus { border-color: #75a583; box-shadow: 0 0 0 3px #75a5831c; outline: 0; }
 .wide-dialog { width: min(900px, calc(100% - 28px)); }
+.transaction-bulk-toolbar { display: flex; align-items: center; gap: 9px; margin: -3px 0 12px; padding: 10px; border: 1px solid #e9ede9; border-radius: 8px; background: #fff; }
+.transaction-category-control { display: flex; align-items: center; gap: 7px; color: #66736a; font-size: 10px; font-weight: 600; }
+.transaction-category-control select { min-width: 150px; height: 32px; padding: 0 8px; border: 1px solid #e2e8e3; border-radius: 7px; background: #fff; color: #344239; font: inherit; }
+.transaction-match-cell { display: flex; align-items: center; gap: 8px; min-width: 150px; }
+.match-status { color: #6f7d73; font-size: 9px; }
+.transaction-match-button { height: 29px; padding: 0 9px; white-space: nowrap; }
+.transaction-link-options { display: grid; max-height: 330px; margin-top: 10px; overflow-y: auto; border: 1px solid #e8ede9; border-radius: 8px; }
+.transaction-link-option { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(120px, auto); align-items: center; gap: 10px; padding: 10px; border-bottom: 1px solid #edf0ed; cursor: pointer; }
+.transaction-link-option:last-child { border-bottom: 0; }
+.transaction-link-option.suggested { background: #f2f8f3; }
+.transaction-link-option input { accent-color: var(--green); }
+.transaction-link-option > span:nth-child(2) { display: grid; gap: 4px; min-width: 0; }
+.transaction-link-option strong { overflow: hidden; color: #36443b; font-size: 10px; text-overflow: ellipsis; }
+.transaction-link-option small, .transaction-link-badge { color: #87928b; font-size: 9px; }
+.transaction-link-badge { text-align: right; }
 .mapping-panel { margin-top: 18px; padding-top: 15px; border-top: 1px solid #edf0ed; }
 .mapping-panel h3, .expense-line-heading h3 { margin: 0; color: #46544a; font: 700 12px "Manrope", sans-serif; }
 .mapping-grid { margin-top: 12px; }
@@ -279,6 +294,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .account-grid { grid-template-columns: 1fr 1fr; }
   .section-heading { gap: 12px; }.table-tools { gap: 7px; }.search-box { width: 140px; }.section-meta { font-size: 9px; }
   .page-footer { gap: 10px; }.page-footer span:last-child { text-align: right; }
+  .transaction-bulk-toolbar { flex-wrap: wrap; }.transaction-link-option { grid-template-columns: 18px minmax(0, 1fr); }.transaction-link-badge { grid-column: 2; text-align: left; }
 }
 @media (max-width: 480px) {
   .nav-link { font-size: 0; gap: 0; width: 33px; justify-content: center; }.nav-icon { font-size: 16px; }

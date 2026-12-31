@@ -304,6 +304,15 @@ async function saveReceiptReview(sql, body) {
     if (!matchingRows[0]) {
       return respond(409, { error: "The matching transaction must belong to the receipt's account." });
     }
+    const activityMatch = await sql`
+      SELECT id
+      FROM "FINANCE"."TRANSACTION LINKS"
+      WHERE "TRANSACTION ID" = ${transactionId}
+      LIMIT 1
+    `;
+    if (activityMatch[0]) {
+      return respond(409, { error: "That transaction is already matched to a deposit or withdrawal." });
+    }
     const existingMatch = await sql`
       SELECT id
       FROM "FINANCE"."RECEIPTS"

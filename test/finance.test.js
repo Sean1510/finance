@@ -9,6 +9,7 @@ process.env.SESSION_SECRET = "test-session-secret-that-is-at-least-32-characters
 let transactionQueries;
 let transactionResponse;
 let sqlResponse = [];
+let sqlResponseQueue = null;
 let sqlQueries = [];
 let sqlError;
 
@@ -23,7 +24,9 @@ Module._load = function (request, parent, isMain) {
             values,
             then: (resolve, reject) => (sqlError
               ? Promise.reject(sqlError)
-              : Promise.resolve(sqlResponse)).then(resolve, reject),
+              : Promise.resolve(sqlResponseQueue?.length
+                ? sqlResponseQueue.shift()
+                : sqlResponse)).then(resolve, reject),
           };
           sqlQueries.push(query);
           return query;
@@ -87,14 +90,14 @@ function depositInput(overrides = {}) {
   };
 }
 
-test("deposit creation saves account ids and records the funding outcome", async () => {
-  sqlResponse = [{ depositId: 64, transactionId: 72 }];
+test("deposit creation saves the funding account without creating a transaction", async () => {
+  sqlResponse = [{ depositId: 64 }];
   sqlQueries = [];
 
   const response = await handler(event(depositInput()));
 
   assert.equal(response.statusCode, 201);
-  assert.deepEqual(JSON.parse(response.body), { depositId: 64, transactionId: 72 });
+  assert.deepEqual(JSON.parse(response.body), { depositId: 64 });
   assert.equal(sqlQueries.length, 1);
   assert.match(sqlQueries[0].text, /INSERT INTO "FINANCE"\."DEPOSIT"/);
   assert.match(sqlQueries[0].text, /"CERTIFICATE NUMBER"/);
@@ -103,13 +106,8 @@ test("deposit creation saves account ids and records the funding outcome", async
   assert.match(sqlQueries[0].text, /"ACCOUNT ID"/);
   assert.match(sqlQueries[0].text, /"DEPOSITED TO BANK ACCOUNT"/);
   assert.match(sqlQueries[0].text, /funding_account\.id/);
-  assert.match(sqlQueries[0].text, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
-  assert.match(sqlQueries[0].text, /'Outcome'/);
-  assert.match(sqlQueries[0].text, /'Savings\/investments'/);
-  assert.match(
-    sqlQueries[0].text,
-    /SELECT\s+funding_account\.id,\s+\$parameter\s*::date,\s+\$parameter\s*::numeric,\s+'Outcome',\s+'Savings\/investments'/
-  );
+  assert.match(sqlQueries[0].text, /"FUNDING ACCOUNT ID"/);
+  assert.doesNotMatch(sqlQueries[0].text, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
   assert.match(sqlQueries[0].text, /funding\."ACCOUNT HOLDER"/);
   assert.match(sqlQueries[0].text, /funding\."BANK NAME"/);
   assert.match(sqlQueries[0].text, /funding\."TYPE"/);
@@ -125,7 +123,7 @@ test("deposit creation saves account ids and records the funding outcome", async
 });
 
 test("security holdings can be added without interest or maturity values", async () => {
-  sqlResponse = [{ depositId: 66, transactionId: 74 }];
+  sqlResponse = [{ depositId: 66 }];
   sqlQueries = [];
 
   const response = await handler(event(depositInput({
@@ -145,7 +143,7 @@ test("security holdings can be added without interest or maturity values", async
 });
 
 test("deposit creation validates and records a same-holder payout account id", async () => {
-  sqlResponse = [{ depositId: 65, transactionId: 73 }];
+  sqlResponse = [{ depositId: 65 }];
   sqlQueries = [];
 
   const response = await handler(event(depositInput({
@@ -288,6 +286,110 @@ test("transaction import rejects invalid rows before issuing SQL", async () => {
   assert.equal(sqlQueries.length, 0);
 });
 
+test("transaction categories can be updated for multiple selected rows", async () => {
+  sqlQueries = [];
+  sqlResponse = [{ matchedCount: 2, updatedCount: 2 }];
+  const response = await handler(event({
+    action: "updateTransactionCategories",
+    transactionIds: ["21", 22],
+    category: "Groceries",
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body), { updatedCount: 2, category: "Groceries" });
+  assert.match(sqlQueries[0].text, /UPDATE "FINANCE"\."TRANSACTIONS"/);
+  assert.match(sqlQueries[0].text, /"CATEGORY" =/);
+  assert.ok(sqlQueries[0].values.includes("Groceries"));
+  assert.ok(sqlQueries[0].values.includes("[21,22]"));
+});
+
+test("transaction category update rejects duplicate or invalid selections", async () => {
+  for (const transactionIds of [[21, "21"], [true]]) {
+    sqlQueries = [];
+    const response = await handler(event({
+      action: "updateTransactionCategories",
+      transactionIds,
+      category: "Groceries",
+    }));
+
+    assert.equal(response.statusCode, 400);
+    assert.equal(sqlQueries.length, 0);
+  }
+});
+
+test("transaction can match several same-account withdrawals", async () => {
+  sqlQueries = [];
+  sqlResponseQueue = [
+    [{ id: 88, "ACCOUNT ID": 3, DIRECTION: "Income" }],
+    [],
+    [
+      { id: 7, source_account_id: 9, certificate_number: "A" },
+      { id: 8, source_account_id: 9, certificate_number: "B" },
+    ],
+    [],
+  ];
+  transactionResponse = [[], []];
+  const response = await handler(event({
+    action: "saveTransactionLinks",
+    transactionId: 88,
+    depositIds: [],
+    withdrawalIds: [7, 8],
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body), { transactionId: 88, linkedCount: 2 });
+  assert.equal(transactionQueries.length, 2);
+  assert.match(transactionQueries[0].text, /DELETE FROM "FINANCE"\."TRANSACTION LINKS"/);
+  assert.match(transactionQueries[1].text, /INSERT INTO "FINANCE"\."TRANSACTION LINKS"/);
+  const insertedLinks = JSON.parse(transactionQueries[1].values[1]);
+  assert.deepEqual(insertedLinks, [
+    { depositId: null, withdrawalId: 7 },
+    { depositId: null, withdrawalId: 8 },
+  ]);
+  sqlResponseQueue = null;
+});
+
+test("an Outcome transaction can be matched to one deposit", async () => {
+  sqlQueries = [];
+  sqlResponseQueue = [
+    [{ id: 89, "ACCOUNT ID": 3, DIRECTION: "Outcome" }],
+    [],
+    [{ id: 44, source_account_id: 9, certificate_number: "C" }],
+    [],
+  ];
+  transactionResponse = [[], []];
+  const response = await handler(event({
+    action: "saveTransactionLinks",
+    transactionId: 89,
+    depositIds: ["44"],
+    withdrawalIds: [],
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body), { transactionId: 89, linkedCount: 1 });
+  assert.deepEqual(JSON.parse(transactionQueries[1].values[1]), [
+    { depositId: 44, withdrawalId: null },
+  ]);
+  sqlResponseQueue = null;
+});
+
+test("transaction direction must match the linked deposit or withdrawal", async () => {
+  sqlQueries = [];
+  sqlResponseQueue = [[{ id: 88, "ACCOUNT ID": 3, DIRECTION: "Outcome" }]];
+  transactionQueries = null;
+  const response = await handler(event({
+    action: "saveTransactionLinks",
+    transactionId: 88,
+    depositIds: [],
+    withdrawalIds: [7],
+  }));
+
+  assert.equal(response.statusCode, 409);
+  assert.match(JSON.parse(response.body).error, /Income transaction/);
+  assert.equal(transactionQueries, null);
+  sqlResponseQueue = null;
+});
+
 test("renewal atomically inserts the new deposit and linked withdrawal", async () => {
   transactionResponse = [[], [{ newDepositId: 35, withdrawalId: 2 }]];
   transactionQueries = null;
@@ -355,7 +457,7 @@ function withdrawalInput(overrides = {}) {
 }
 
 test("partial withdrawal records the amounts and creates the proportional remainder deposit", async () => {
-  transactionResponse = [[], [{ withdrawalId: 7, remainingDepositId: 36, transactionId: 52 }]];
+  transactionResponse = [[], [{ withdrawalId: 7, remainingDepositId: 36 }]];
   transactionQueries = null;
 
   const response = await handler(event(withdrawalInput()));
@@ -364,7 +466,6 @@ test("partial withdrawal records the amounts and creates the proportional remain
   assert.deepEqual(JSON.parse(response.body), {
     withdrawalId: 7,
     remainingDepositId: 36,
-    transactionId: 52,
   });
   assert.equal(transactionQueries.length, 2);
   assert.match(transactionQueries[0].text, /pg_advisory_xact_lock/);
@@ -375,12 +476,8 @@ test("partial withdrawal records the amounts and creates the proportional remain
   assert.match(withdrawalSql, /"PRINCIPAL WITHDRAWN"/);
   assert.match(withdrawalSql, /"TOTAL WITHDRAWN"/);
   assert.match(withdrawalSql, /"WITHDRAWAL PLAN"/);
-  assert.match(withdrawalSql, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
-  assert.match(withdrawalSql, /"ACCOUNT ID"/);
-  assert.match(withdrawalSql, /"DIRECTION"/);
-  assert.match(withdrawalSql, /"CATEGORY"/);
-  assert.match(withdrawalSql, /'Income'/);
-  assert.match(withdrawalSql, /'Account-to-account transfer'/);
+  assert.match(withdrawalSql, /"DESTINATION ACCOUNT ID"/);
+  assert.doesNotMatch(withdrawalSql, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
   assert.match(withdrawalSql, /source\."DEPOSITED TO BANK ACCOUNT"::text = destination_account\.id::text/);
   assert.match(withdrawalSql, /destination_account\."TYPE"/);
   assert.match(withdrawalSql, /%chequing%/);
@@ -400,7 +497,7 @@ test("partial withdrawal records the amounts and creates the proportional remain
 });
 
 test("full withdrawal records the full principal and does not create a remainder deposit", async () => {
-  transactionResponse = [[], [{ withdrawalId: 8, remainingDepositId: null, transactionId: 53 }]];
+  transactionResponse = [[], [{ withdrawalId: 8, remainingDepositId: null }]];
 
   const response = await handler(event(withdrawalInput({
     withdrawalType: "full",
@@ -412,14 +509,13 @@ test("full withdrawal records the full principal and does not create a remainder
   assert.deepEqual(JSON.parse(response.body), {
     withdrawalId: 8,
     remainingDepositId: null,
-    transactionId: 53,
   });
   assert.ok(transactionQueries[1].values.includes(false));
   assert.match(transactionQueries[1].text, /WHERE .*boolean/);
 });
 
-test("combined full withdrawals write one row per deposit and one summed transaction", async () => {
-  transactionResponse = [[], [], [{ transactionId: 88, withdrawalCount: 2 }]];
+test("combined full withdrawals write one row per deposit without creating a transaction", async () => {
+  transactionResponse = [[], [], [{ withdrawalCount: 2 }]];
   transactionQueries = null;
 
   const response = await handler(event({
@@ -436,7 +532,6 @@ test("combined full withdrawals write one row per deposit and one summed transac
   assert.equal(response.statusCode, 201);
   assert.deepEqual(JSON.parse(response.body), {
     withdrawalCount: 2,
-    transactionId: 88,
   });
   assert.equal(transactionQueries.length, 3);
   assert.deepEqual(transactionQueries.slice(0, 2).map((query) => query.values), [
@@ -447,13 +542,10 @@ test("combined full withdrawals write one row per deposit and one summed transac
   assert.match(combinedSql, /jsonb_to_recordset/);
   assert.match(combinedSql, /INSERT INTO "FINANCE"\."WITHDRAWL"/);
   assert.match(combinedSql, /INSERT INTO "FINANCE"\."WITHDRAWL" \(\s*"GIC"/);
+  assert.match(combinedSql, /"DESTINATION ACCOUNT ID"/);
   assert.match(combinedSql, /source\."PRINCIPAL VALUE"/);
   assert.match(combinedSql, /false,/);
-  assert.match(combinedSql, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
-  assert.match(combinedSql, /SUM\(new_withdrawals\."TOTAL WITHDRAWN"\)/);
-  assert.match(combinedSql, /'Income'/);
-  assert.match(combinedSql, /'Account-to-account transfer'/);
-  assert.match(combinedSql, /GROUP BY source\."ACCOUNT ID"/);
+  assert.doesNotMatch(combinedSql, /INSERT INTO "FINANCE"\."TRANSACTIONS"/);
   assert.match(combinedSql, /HAVING COUNT\(\*\) = \(SELECT COUNT\(\*\) FROM requested\)/);
   assert.match(combinedSql, /COUNT\(DISTINCT source\."CERTIFICATE NUMBER"\) = COUNT\(\*\)/);
   assert.ok(transactionQueries[2].values.some((value) =>
@@ -502,7 +594,7 @@ test("withdrawal requires a plan for RRSP deposits even when redeemable", async 
 });
 
 test("non-redeemable withdrawal saves its selected plan", async () => {
-  transactionResponse = [[], [{ withdrawalId: 9, remainingDepositId: null, transactionId: 54 }]];
+  transactionResponse = [[], [{ withdrawalId: 9, remainingDepositId: null }]];
   transactionQueries = null;
 
   const response = await handler(event(withdrawalInput({
@@ -551,13 +643,13 @@ test("finance data endpoints reject requests without a signed session", async ()
   assert.equal(transactionQueries, null);
 });
 
-test("finance overview reads accounts, deposits, withdrawals, and transactions", async () => {
+test("finance overview reads accounts, deposits, withdrawals, transactions, and matches", async () => {
   sqlQueries = [];
   sqlResponse = [];
   const response = await handler(event(undefined, "GET"));
 
   assert.equal(response.statusCode, 200);
-  assert.equal(sqlQueries.length, 4);
+  assert.equal(sqlQueries.length, 5);
   assert.match(sqlQueries[0].text, /"FINANCE"\."ACCOUNT"/);
   assert.match(sqlQueries[0].text, /"BANK NAME"/);
   assert.match(sqlQueries[0].text, /"ACCOUNT HOLDER"/);
@@ -571,11 +663,14 @@ test("finance overview reads accounts, deposits, withdrawals, and transactions",
   assert.match(sqlQueries[2].text, /account_holder/);
   assert.match(sqlQueries[1].text, /has_partial_withdrawal/);
   assert.match(sqlQueries[2].text, /"TOTAL WITHDRAWN"/);
+  assert.match(sqlQueries[2].text, /"DESTINATION ACCOUNT ID"/);
   assert.match(sqlQueries[2].text, /d\."CERTIFICATE NUMBER" AS certificate_number/);
   assert.match(sqlQueries[3].text, /"FINANCE"\."TRANSACTIONS"/);
   assert.match(sqlQueries[3].text, /"ACCOUNT ID"/);
   assert.match(sqlQueries[3].text, /"CATEGORY"/);
+  assert.match(sqlQueries[4].text, /"TRANSACTION LINKS"/);
   assert.deepEqual(JSON.parse(response.body).transactions, []);
+  assert.deepEqual(JSON.parse(response.body).transactionLinks, []);
 });
 
 test("joint account creation inserts one record for each holder with shared account details", async () => {

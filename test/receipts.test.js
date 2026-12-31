@@ -192,11 +192,35 @@ test("receipt review rejects a transaction from a different account", async () =
   queryResponseQueue = null;
 });
 
+test("receipt review rejects a transaction already matched to a deposit or withdrawal", async () => {
+  queries = [];
+  queryResponseQueue = [
+    [{ "ACCOUNT ID": 12 }],
+    [{ id: 91 }],
+    [{ id: 3 }],
+  ];
+  const response = await handler(authenticatedEvent({
+    action: "saveReceiptReview",
+    receiptId: 4,
+    transactionId: 91,
+    merchant: "Store",
+    receiptDate: "2026-02-28",
+    total: "12.00",
+    expenses: [{ description: "Item", amount: "12.00", category: "Groceries" }],
+  }));
+
+  assert.equal(response.statusCode, 409);
+  assert.match(JSON.parse(response.body).error, /already matched to a deposit or withdrawal/);
+  assert.equal(queries.length, 3);
+  queryResponseQueue = null;
+});
+
 test("receipt review saves normalized expense lines and a valid account match", async () => {
   queries = [];
   queryResponseQueue = [
     [{ "ACCOUNT ID": 12 }],
     [{ id: 91 }],
+    [],
     [],
     [{ receiptId: 4, expenseCount: 1 }],
   ];
@@ -212,9 +236,9 @@ test("receipt review saves normalized expense lines and a valid account match", 
 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(JSON.parse(response.body), { receiptId: 4, expenseCount: 1 });
-  assert.equal(queries.length, 4);
-  assert.match(queries[3].text, /jsonb_to_recordset/);
-  assert.deepEqual(JSON.parse(queries[3].values[5]), [
+  assert.equal(queries.length, 5);
+  assert.match(queries[4].text, /jsonb_to_recordset/);
+  assert.deepEqual(JSON.parse(queries[4].values[5]), [
     { description: "Item", amount: "12.00", category: "Groceries" },
   ]);
   queryResponseQueue = null;

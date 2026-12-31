@@ -6,6 +6,10 @@ const state = {
   deposits: [],
   withdrawals: [],
   transactions: [],
+  transactionLinks: [],
+  selectedTransactionIds: [],
+  selectedTransaction: null,
+  pendingTransactionLinkIds: [],
   receipts: [],
   expenses: [],
   selectedDeposit: null,
@@ -31,6 +35,17 @@ const elements = {
   transactionsHead: document.querySelector("#transactions-head"),
   transactionsBody: document.querySelector("#transactions-body"),
   transactionMeta: document.querySelector("#transaction-meta"),
+  transactionBulkCategory: document.querySelector("#transaction-bulk-category"),
+  transactionCategoryUpdate: document.querySelector("#update-transaction-categories"),
+  transactionSelectVisible: document.querySelector("#select-visible-transactions"),
+  transactionSelectedCount: document.querySelector("#transaction-selected-count"),
+  transactionLinkDialog: document.querySelector("#transaction-link-dialog"),
+  transactionLinkForm: document.querySelector("#transaction-link-form"),
+  transactionLinkError: document.querySelector("#transaction-link-error"),
+  transactionLinkDetails: document.querySelector("#transaction-link-details"),
+  transactionLinkSearch: document.querySelector("#transaction-link-search"),
+  transactionLinkOptions: document.querySelector("#transaction-link-options"),
+  transactionLinkSummary: document.querySelector("#transaction-link-summary"),
   expenseItemsHead: document.querySelector("#expense-items-head"),
   expenseItemsBody: document.querySelector("#expense-items-body"),
   receiptsHead: document.querySelector("#receipts-head"),
@@ -266,6 +281,161 @@ function bankCell(bankName) {
   return `<span class="bank-account-cell">${bankLogo(label)}<span>${escapeHtml(label)}</span></span>`;
 }
 
+function transactionLinksFor(transactionId) {
+  return state.transactionLinks.filter((link) =>
+    Number(link["TRANSACTION ID"]) === Number(transactionId));
+}
+
+function renderTransactionMatchCell(transaction) {
+  const links = transactionLinksFor(transaction.id);
+  if (transaction.receipt_matched && !links.length) {
+    return '<span class="match-status">Receipt matched</span>';
+  }
+  const label = links.length
+    ? links.map((link) => link["DEPOSIT ID"]
+      ? `Deposit ${link.certificate_number || `#${link["DEPOSIT ID"]}`}`
+      : `Withdrawal ${link.certificate_number || `#${link.withdrawal_deposit_id || "—"}`}`).join(", ")
+    : "No match";
+  return `<span class="transaction-match-cell"><span class="match-status">${escapeHtml(label)}</span><button class="button-secondary transaction-match-button" type="button" data-match-transaction="${escapeHtml(transaction.id)}">${links.length ? "Edit" : "Match"}</button></span>`;
+}
+
+function transactionLinkCandidate(transaction, record, type) {
+  const recordDate = type === "deposit"
+    ? record["ISSUE DATE"]
+    : record["TRANSACTION DATE"];
+  const recordAmount = type === "deposit"
+    ? record["PRINCIPAL VALUE"]
+    : record["TOTAL WITHDRAWN"];
+  const sourceAccountId = type === "deposit"
+    ? record["FUNDING ACCOUNT ID"]
+    : record["DESTINATION ACCOUNT ID"];
+  const dateMatches = String(recordDate || "").slice(0, 10) ===
+    String(transaction["TRANSACTION DATE"] || "").slice(0, 10);
+  const amountMatches = Number(recordAmount) === Number(transaction.AMOUNT);
+  const accountMatches = sourceAccountId !== null && sourceAccountId !== undefined &&
+    String(sourceAccountId) === String(transaction["ACCOUNT ID"]);
+  const link = state.transactionLinks.find((entry) =>
+    Number(type === "deposit" ? entry["DEPOSIT ID"] : entry["WITHDRAWL ID"]) === Number(record.id));
+  const linkedElsewhere = link &&
+    Number(link["TRANSACTION ID"]) !== Number(transaction.id);
+  const title = type === "deposit"
+    ? `${record["GIC TYPE"] || "Deposit"} Certificate ${record["CERTIFICATE NUMBER"] || "—"}`
+    : `${record.certificate_type || "Withdrawal"} Certificate ${record.certificate_number || "—"}`;
+  const status = linkedElsewhere
+    ? "Already matched"
+    : dateMatches && amountMatches
+      ? accountMatches ? "Suggested · date, amount, and account match" : "Suggested · date and amount match"
+      : "";
+  const score = (dateMatches ? 2 : 0) + (amountMatches ? 2 : 0) + (accountMatches ? 1 : 0);
+  return {
+    id: Number(record.id),
+    type,
+    date: recordDate,
+    amount: recordAmount,
+    title,
+    accountMatches,
+    linkedElsewhere: Boolean(linkedElsewhere),
+    checked: state.pendingTransactionLinkIds.includes(Number(record.id)),
+    score,
+    status,
+    searchText: `${title} ${recordDate || ""} ${recordAmount || ""}`.toLowerCase(),
+  };
+}
+
+function updateTransactionLinkSummary() {
+  const transaction = state.selectedTransaction;
+  if (!transaction) return;
+  const records = transaction.DIRECTION === "Outcome" ? state.deposits : state.withdrawals;
+  const amountKey = transaction.DIRECTION === "Outcome"
+    ? "PRINCIPAL VALUE"
+    : "TOTAL WITHDRAWN";
+  const selected = records.filter((record) =>
+    state.pendingTransactionLinkIds.includes(Number(record.id)));
+  const recordTotal = selected.reduce((sum, record) =>
+    sum + Number(record[amountKey] || 0), 0);
+  const expectedTotal = Number(transaction.AMOUNT);
+  elements.transactionLinkSummary.textContent = selected.length
+    ? `${selected.length} record${selected.length === 1 ? "" : "s"} selected · ${amount(recordTotal)} total vs ${amount(expectedTotal)} bank transaction${Math.abs(recordTotal - expectedTotal) > 0.005 ? " · totals differ (manual matches are allowed)" : " · totals match"}`
+    : "No deposit or withdrawal selected. Save to remove existing matches.";
+}
+
+function renderTransactionLinkOptions() {
+  const transaction = state.selectedTransaction;
+  if (!transaction) return;
+  const type = transaction.DIRECTION === "Outcome" ? "deposit" : "withdrawal";
+  const records = type === "deposit" ? state.deposits : state.withdrawals;
+  const candidates = records.map((record) =>
+    transactionLinkCandidate(transaction, record, type));
+  candidates.sort((left, right) => right.score - left.score ||
+    String(right.date || "").localeCompare(String(left.date || "")) ||
+    left.id - right.id);
+  const search = elements.transactionLinkSearch.value.trim().toLowerCase();
+  const visible = candidates.filter((candidate) =>
+    !search || candidate.searchText.includes(search));
+  elements.transactionLinkOptions.innerHTML = visible.length
+    ? visible.map((candidate) => `
+      <label class="transaction-link-option ${candidate.score >= 4 ? "suggested" : ""}">
+        <input type="checkbox" data-link-record-id="${candidate.id}" data-link-type="${candidate.type}" data-link-amount="${escapeHtml(candidate.amount ?? 0)}" ${candidate.checked ? "checked" : ""} ${candidate.linkedElsewhere ? "disabled" : ""}>
+        <span><strong>${escapeHtml(candidate.title)}</strong><small>${escapeHtml(dateText(candidate.date))} · ${amount(candidate.amount)}${candidate.accountMatches ? " · funding/destination account matches" : ""}</small></span>
+        <span class="transaction-link-badge">${escapeHtml(candidate.status || "")}</span>
+      </label>
+    `).join("")
+    : '<p class="empty-cell">No deposits or withdrawals match this search.</p>';
+  updateTransactionLinkSummary();
+}
+
+function openTransactionLink(transaction) {
+  state.selectedTransaction = transaction;
+  const links = transactionLinksFor(transaction.id);
+  const linkedIds = links.map((link) => Number(
+    transaction.DIRECTION === "Outcome" ? link["DEPOSIT ID"] : link["WITHDRAWL ID"],
+  )).filter(Number.isSafeInteger);
+  state.pendingTransactionLinkIds = linkedIds;
+  elements.transactionLinkError.hidden = true;
+  elements.transactionLinkSearch.value = "";
+  const actionLabel = transaction.DIRECTION === "Outcome" ? "deposit" : "withdrawal";
+  elements.transactionLinkDetails.textContent =
+    `${dateText(transaction["TRANSACTION DATE"])} · ${amount(transaction.AMOUNT)} · ${transaction.DIRECTION} · ${transaction.bank_name || "Bank"} ${maskedAccountNumber(transaction.account_number)}. Choose the ${actionLabel} record${transaction.DIRECTION === "Income" ? "s" : ""} to link.`;
+  renderTransactionLinkOptions();
+  elements.transactionLinkDialog.showModal();
+}
+
+function updateTransactionBulkControls() {
+  const selectedCount = state.selectedTransactionIds.length;
+  elements.transactionSelectedCount.textContent = selectedCount
+    ? `${selectedCount} selected`
+    : "No transactions selected";
+  elements.transactionCategoryUpdate.disabled =
+    selectedCount === 0 || !elements.transactionBulkCategory.value;
+  const visibleIds = [...elements.transactionsBody.querySelectorAll("[data-transaction-select-id]")]
+    .map((checkbox) => Number(checkbox.dataset.transactionSelectId));
+  const allVisibleSelected = visibleIds.length > 0 &&
+    visibleIds.every((id) => state.selectedTransactionIds.includes(id));
+  elements.transactionSelectVisible.textContent = allVisibleSelected
+    ? "Deselect visible"
+    : "Select visible";
+}
+
+function populateTransactionCategoryOptions() {
+  const current = new Set(state.transactions.map((transaction) =>
+    String(transaction.CATEGORY || "").trim()).filter(Boolean));
+  const categories = [...new Set([
+    ...EXPENSE_CATEGORIES,
+    "Account-to-account transfer",
+    "Savings/investments",
+    "Income",
+    "Uncategorized",
+    ...current,
+  ])]
+    .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: "base" }));
+  const previous = elements.transactionBulkCategory.value;
+  elements.transactionBulkCategory.replaceChildren(
+    new Option("Choose category…", ""),
+    ...categories.map((category) => new Option(category, category)),
+  );
+  if (categories.includes(previous)) elements.transactionBulkCategory.value = previous;
+}
+
 function maskedAccountNumber(value) {
   const accountNumber = String(value || "");
   return accountNumber ? `•• ${accountNumber.slice(-4)}` : "—";
@@ -350,6 +520,10 @@ const tableConfigs = {
     getRows: () => state.transactions,
     sort: { key: "date", direction: "desc" },
     columns: [
+      { key: "select", label: "SELECT", sortable: false, filterable: false, value: () => "", render: (row) => {
+        const checked = state.selectedTransactionIds.includes(Number(row.id));
+        return `<input type="checkbox" data-transaction-select-id="${escapeHtml(row.id)}" aria-label="Select transaction ${escapeHtml(row.id)}" ${checked ? "checked" : ""}>`;
+      } },
       { key: "id", label: "ID", sortType: "number", value: (row) => row.id },
       { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
       { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
@@ -358,9 +532,10 @@ const tableConfigs = {
       { key: "date", label: "DATE", sortType: "date", value: (row) => row["TRANSACTION DATE"], render: (row) => dateText(row["TRANSACTION DATE"]) },
       { key: "amount", label: "AMOUNT", sortType: "number", value: (row) => row.AMOUNT, render: (row) => amount(row.AMOUNT) },
       { key: "direction", label: "INCOME / OUTCOME", filterType: "select", filterLabel: "All", value: (row) => row.DIRECTION },
-      { key: "category", label: "CATEGORY", value: (row) => row.CATEGORY },
+      { key: "category", label: "CATEGORY", filterType: "select", filterLabel: "All categories", value: (row) => row.CATEGORY },
       { key: "description", label: "DESCRIPTION", value: (row) => row.DESCRIPTION },
       { key: "source", label: "SOURCE", filterType: "select", filterLabel: "All sources", value: (row) => row.SOURCE || "Manual" },
+      { key: "match", label: "DEPOSIT / WITHDRAWAL", sortable: false, filterable: false, value: () => "", render: (row) => renderTransactionMatchCell(row) },
     ],
   },
   expenseItems: {
@@ -532,12 +707,14 @@ function renderTable(config) {
   config.meta.textContent = filtered.length === rows.length ? count : `${count} of ${rows.length}`;
   if (!sorted.length) {
     config.body.innerHTML = `<tr><td colspan="${config.columns.length}" class="empty-cell">${rows.length ? "No results match the filters." : config.emptyMessage}</td></tr>`;
+    if (config === tableConfigs.transactions) updateTransactionBulkControls();
     return;
   }
   config.body.innerHTML = sorted.map((row) => `<tr>${config.columns.map((column) => {
     const value = column.render ? column.render(row) : escapeHtml(column.value(row) ?? "—");
     return `<td>${value}</td>`;
   }).join("")}</tr>`).join("");
+  if (config === tableConfigs.transactions) updateTransactionBulkControls();
 }
 
 function updateDepositActionButtons() {
@@ -677,11 +854,16 @@ async function loadData() {
     state.deposits = data.deposits;
     state.withdrawals = data.withdrawals;
     state.transactions = data.transactions;
+    state.transactionLinks = data.transactionLinks || [];
+    const transactionIds = new Set(state.transactions.map((transaction) => Number(transaction.id)));
+    state.selectedTransactionIds = state.selectedTransactionIds
+      .filter((id) => transactionIds.has(id));
     state.receipts = receiptData.receipts;
     state.expenses = receiptData.expenses;
     const depositIds = new Set(state.deposits.map((deposit) => Number(deposit.id)));
     state.selectedDepositIds = state.selectedDepositIds
       .filter((id) => depositIds.has(id));
+    populateTransactionCategoryOptions();
     Object.values(tableConfigs).forEach(updateTableFilterOptions);
     render();
   } catch (error) {
@@ -690,7 +872,7 @@ async function loadData() {
     elements.accountsBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Account data is unavailable.</td></tr>';
     elements.depositBody.innerHTML = '<tr><td colspan="9" class="empty-cell">Deposit data is unavailable.</td></tr>';
     elements.withdrawalBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Withdrawal data is unavailable.</td></tr>';
-    elements.transactionsBody.innerHTML = '<tr><td colspan="11" class="empty-cell">Transaction data is unavailable.</td></tr>';
+    elements.transactionsBody.innerHTML = '<tr><td colspan="13" class="empty-cell">Transaction data is unavailable.</td></tr>';
     elements.receiptsBody.innerHTML = '<tr><td colspan="7" class="empty-cell">Receipt data is unavailable.</td></tr>';
     elements.totalPrincipal.textContent = "—";
     elements.openDepositCount.textContent = "Data unavailable";
@@ -706,6 +888,9 @@ function showLogin() {
   state.deposits = [];
   state.withdrawals = [];
   state.transactions = [];
+  state.transactionLinks = [];
+  state.selectedTransactionIds = [];
+  state.pendingTransactionLinkIds = [];
   state.receipts = [];
   state.expenses = [];
   state.selectedDepositIds = [];
@@ -713,6 +898,7 @@ function showLogin() {
   loginError.hidden = true;
   loginForm.reset();
   Object.values(tableConfigs).forEach(updateTableFilterOptions);
+  populateTransactionCategoryOptions();
   loginScreen.hidden = false;
   render();
 }
@@ -1085,6 +1271,74 @@ async function submitTransactionImport(event) {
   } finally {
     elements.transactionImportSubmit.disabled = false;
     elements.transactionImportSubmit.innerHTML = 'Import transactions <span aria-hidden="true">→</span>';
+  }
+}
+
+async function submitTransactionCategoryUpdate() {
+  const ids = [...new Set(state.selectedTransactionIds)];
+  const category = elements.transactionBulkCategory.value;
+  if (!ids.length || !category) return;
+  elements.transactionCategoryUpdate.disabled = true;
+  elements.transactionCategoryUpdate.textContent = "Updating…";
+  try {
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "updateTransactionCategories",
+        transactionIds: ids,
+        category,
+      }),
+    });
+    const result = await readApiResponse(response);
+    if (!response.ok) throw new Error(result.error || "Transaction categories could not be updated.");
+    state.selectedTransactionIds = [];
+    showToast(`Category updated for ${result.updatedCount} transaction${result.updatedCount === 1 ? "" : "s"}.`);
+    await loadData();
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    elements.transactionCategoryUpdate.textContent = "Update selected";
+    updateTransactionBulkControls();
+  }
+}
+
+async function submitTransactionLinks(event) {
+  event.preventDefault();
+  const transaction = state.selectedTransaction;
+  if (!transaction) return;
+  const button = document.querySelector("#save-transaction-links");
+  const isDepositMatch = transaction.DIRECTION === "Outcome";
+  const selectedIds = [...new Set(state.pendingTransactionLinkIds)];
+  button.disabled = true;
+  button.textContent = "Saving matches…";
+  elements.transactionLinkError.hidden = true;
+  try {
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "saveTransactionLinks",
+        transactionId: transaction.id,
+        depositIds: isDepositMatch ? selectedIds : [],
+        withdrawalIds: isDepositMatch ? [] : selectedIds,
+      }),
+    });
+    const result = await readApiResponse(response);
+    if (!response.ok) throw new Error(result.error || "Transaction matches could not be saved.");
+    elements.transactionLinkDialog.close();
+    state.selectedTransaction = null;
+    state.pendingTransactionLinkIds = [];
+    showToast(result.linkedCount
+      ? `Matched ${result.linkedCount} record${result.linkedCount === 1 ? "" : "s"}.`
+      : "Transaction matches cleared.");
+    await loadData();
+  } catch (error) {
+    elements.transactionLinkError.textContent = error.message;
+    elements.transactionLinkError.hidden = false;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Save matches";
   }
 }
 
@@ -1466,8 +1720,8 @@ async function submitWithdrawal(event) {
     if (!response.ok) throw new Error(result.error || "The withdrawal could not be completed.");
     elements.withdrawDialog.close();
     showToast(result.remainingDepositId
-      ? "Partial withdrawal saved. The remaining deposit is ready."
-      : "Full withdrawal saved.");
+      ? "Partial withdrawal saved. Match the bank transaction in Transactions."
+      : "Full withdrawal saved. Match the bank transaction in Transactions.");
     await loadData();
   } catch (error) {
     elements.withdrawFormError.textContent = error.message;
@@ -1615,7 +1869,7 @@ async function submitCombinedWithdrawal(event) {
     if (!response.ok) throw new Error(result.error || "The combined withdrawal could not be completed.");
     state.selectedDepositIds = [];
     elements.combineWithdrawDialog.close();
-    showToast(`${result.withdrawalCount} withdrawals saved as one transaction.`);
+    showToast(`${result.withdrawalCount} withdrawals saved. Match them to the bank transaction in Transactions.`);
     await loadData();
   } catch (error) {
     elements.combineWithdrawError.textContent = error.message;
@@ -1800,7 +2054,7 @@ async function submitDeposit(event) {
     const result = await readApiResponse(response);
     if (!response.ok) throw new Error(result.error || "The deposit could not be saved.");
     elements.depositDialog.close();
-    showToast("Deposit added.");
+    showToast("Deposit added. Match its funding transaction in Transactions.");
     await loadData();
   } catch (error) {
     elements.depositFormError.textContent = error.message;
@@ -1985,6 +2239,61 @@ elements.depositDialog.addEventListener("click", (event) => {
 document.querySelector("#import-transactions-button").addEventListener("click", openTransactionImport);
 elements.transactionImportForm.addEventListener("submit", submitTransactionImport);
 elements.transactionCsvFile.addEventListener("change", readTransactionCsv);
+elements.transactionBulkCategory.addEventListener("change", updateTransactionBulkControls);
+elements.transactionCategoryUpdate.addEventListener("click", submitTransactionCategoryUpdate);
+elements.transactionSelectVisible.addEventListener("click", () => {
+  const visibleIds = [...elements.transactionsBody.querySelectorAll("[data-transaction-select-id]")]
+    .map((checkbox) => Number(checkbox.dataset.transactionSelectId));
+  const allSelected = visibleIds.length > 0 &&
+    visibleIds.every((id) => state.selectedTransactionIds.includes(id));
+  const selected = new Set(state.selectedTransactionIds);
+  visibleIds.forEach((id) => {
+    if (allSelected) selected.delete(id);
+    else selected.add(id);
+  });
+  state.selectedTransactionIds = [...selected];
+  renderTable(tableConfigs.transactions);
+});
+elements.transactionsBody.addEventListener("change", (event) => {
+  const checkbox = event.target.closest("[data-transaction-select-id]");
+  if (!checkbox) return;
+  const id = Number(checkbox.dataset.transactionSelectId);
+  const selected = new Set(state.selectedTransactionIds);
+  if (checkbox.checked) selected.add(id);
+  else selected.delete(id);
+  state.selectedTransactionIds = [...selected];
+  renderTable(tableConfigs.transactions);
+});
+elements.transactionsBody.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-match-transaction]");
+  if (!button) return;
+  const transaction = state.transactions.find((entry) =>
+    Number(entry.id) === Number(button.dataset.matchTransaction));
+  if (transaction) openTransactionLink(transaction);
+});
+elements.transactionLinkForm.addEventListener("submit", submitTransactionLinks);
+elements.transactionLinkSearch.addEventListener("input", renderTransactionLinkOptions);
+elements.transactionLinkOptions.addEventListener("change", (event) => {
+  const checkbox = event.target.closest("[data-link-record-id]");
+  if (!checkbox) return;
+  const id = Number(checkbox.dataset.linkRecordId);
+  const selected = new Set(state.pendingTransactionLinkIds);
+  if (checkbox.checked) selected.add(id);
+  else selected.delete(id);
+  state.pendingTransactionLinkIds = [...selected];
+  updateTransactionLinkSummary();
+});
+document.querySelector("#clear-transaction-links").addEventListener("click", () => {
+  state.pendingTransactionLinkIds = [];
+  renderTransactionLinkOptions();
+});
+document.querySelector("#close-transaction-link").addEventListener("click", () =>
+  elements.transactionLinkDialog.close());
+document.querySelector("#cancel-transaction-link").addEventListener("click", () =>
+  elements.transactionLinkDialog.close());
+elements.transactionLinkDialog.addEventListener("click", (event) => {
+  if (event.target === elements.transactionLinkDialog) elements.transactionLinkDialog.close();
+});
 elements.transactionImportAccount.addEventListener("change", refreshCsvPreview);
 elements.transactionMapping.addEventListener("change", (event) => {
   if (event.target.matches("[data-csv-map]")) refreshCsvPreview();
