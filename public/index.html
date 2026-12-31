@@ -541,7 +541,7 @@
             <label class="form-field"><span>Category <small>Optional</small></span><select data-csv-map="category"></select></label>
             <label class="form-field"><span>Bank transaction ID <small>Recommended</small></span><select data-csv-map="sourceId"></select></label>
           </div>
-          <p class="mapping-help">Map either one signed Amount column, or Debit and Credit columns. Positive signed amounts default to Income; negative amounts default to Outcome.</p>
+          <p class="mapping-help">With a signed Amount and no mapped Direction, positive is Income for bank accounts and Outcome for credit cards; negative is the reverse. A mapped Direction or separate Debit/Credit columns determine direction directly.</p>
           <div id="transaction-import-preview" class="import-preview"></div>
         </div>
         <div class="dialog-actions">

@@ -48,9 +48,15 @@
     return rows;
   }
 
+  function directionFromSignedAmount(amount, isCreditCard) {
+    if (!Number.isFinite(amount) || amount === 0) return null;
+    if (isCreditCard) return amount > 0 ? "Outcome" : "Income";
+    return amount > 0 ? "Income" : "Outcome";
+  }
+
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { parseCSV };
+    module.exports = { parseCSV, directionFromSignedAmount };
   } else {
-    window.FinanceCsv = { parseCSV };
+    window.FinanceCsv = { parseCSV, directionFromSignedAmount };
   }
 }());

@@ -55,6 +55,8 @@ Run [`db/migrations/005_transactions_receipts_expenses.sql`](db/migrations/005_t
 
 In **Transactions**, choose **Import CSV**, select the chequing, savings, or credit-card account, choose the bank's CSV export, then map its columns and review the preview before importing. The importer accepts ISO dates (`YYYY-MM-DD`) and US-style dates (`MM/DD/YYYY`), one signed amount column or separate debit/credit columns, and up to 2,000 rows per import. Mapping the bank's transaction/reference ID is recommended for reliable duplicate detection; without one, the app uses a row fingerprint. Re-imported rows are skipped and reported as duplicates.
 
+For a signed Amount column with no mapped Direction, positive/negative values default to Income/Outcome for bank accounts and Outcome/Income for credit cards. A mapped Direction column or separate Debit/Credit columns determine direction directly.
+
 Select one or more transaction rows, choose a category, and select **Update selected** to change categories in one save. Use **Match** on a transaction to link it to a deposit or withdrawal. Outcome transactions suggest deposits with the same issue date and principal; Income transactions suggest withdrawals with the same date and total withdrawn. Recorded funding/destination accounts provide an additional suggestion signal. Suggestions do not prevent manual matching. A combined withdrawal transaction can be linked to multiple withdrawal records from the same deposit account. A bank transaction can be linked either to a receipt or to deposits/withdrawals, not both.
 
 ## Receipt capture and expense reports

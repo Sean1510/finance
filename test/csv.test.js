@@ -1,6 +1,14 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { parseCSV } = require("../public/csv");
+const { directionFromSignedAmount, parseCSV } = require("../public/csv");
+
+test("signed CSV amounts infer account-aware transaction directions", () => {
+  assert.equal(directionFromSignedAmount(12, false), "Income");
+  assert.equal(directionFromSignedAmount(-12, false), "Outcome");
+  assert.equal(directionFromSignedAmount(12, true), "Outcome");
+  assert.equal(directionFromSignedAmount(-12, true), "Income");
+  assert.equal(directionFromSignedAmount(0, true), null);
+});
 
 test("CSV parser supports commas, escaped quotes, and embedded newlines", () => {
   const rows = parseCSV('\uFEFFDate,Description,Amount\r\n2026-12-01,"Market, ""Fresh""\nShop",-12.50\r\n');

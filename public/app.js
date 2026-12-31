@@ -1106,6 +1106,9 @@ function csvAmountCell(value) {
 
 function normalizeCsvRows() {
   if (!state.pendingCsv) return { rows: [], errors: ["Choose a CSV file."] };
+  const selectedAccount = state.accounts.find((account) =>
+    String(account.id) === elements.transactionImportAccount.value);
+  const isCreditCardAccount = /\bcredit card\b/i.test(String(selectedAccount?.TYPE || ""));
   const mapping = {};
   elements.transactionMapping.querySelectorAll("[data-csv-map]").forEach((select) => {
     mapping[select.dataset.csvMap] = select.value === "" ? null : Number(select.value);
@@ -1161,7 +1164,8 @@ function normalizeCsvRows() {
         return;
       }
       amountValue = Math.abs(signedAmount);
-      direction = mappedDirection || (signedAmount < 0 ? "Outcome" : "Income");
+      direction = mappedDirection ||
+        window.FinanceCsv.directionFromSignedAmount(signedAmount, isCreditCardAccount);
     }
 
     if (!transactionDate || !description || amountValue <= 0) {
