@@ -7,7 +7,7 @@ const state = {
   transactions: [],
   selectedDeposit: null,
   selectedWithdrawalDeposit: null,
-  combinedDepositIds: [],
+  selectedDepositIds: [],
 };
 
 const elements = {
@@ -195,7 +195,7 @@ function renderMetrics() {
     elements.nextMaturity.textContent = "No dates yet";
     elements.nextMaturityNote.textContent = "Based on open deposits";
   }
-  updateCombinedWithdrawalButton();
+  updateDepositActionButtons();
 }
 
 function bankCell(bankName) {
@@ -245,11 +245,8 @@ const tableConfigs = {
     sort: { key: "maturity", direction: "asc" },
     columns: [
       { key: "deposit", label: "DEPOSIT", value: (row) => `${row["GIC TYPE"] || "Deposit"} ${row["CERTIFICATE NUMBER"] || ""} ${row.id}`, render: (row) => {
-        const selectable = !row.has_withdrawal && !row.has_partial_withdrawal;
-        const checked = state.combinedDepositIds.includes(Number(row.id));
-        const selector = selectable
-          ? `<input class="combined-deposit-checkbox" type="checkbox" data-combine-id="${escapeHtml(row.id)}" aria-label="Select ${escapeHtml(row["GIC TYPE"] || "deposit")} ${escapeHtml(row["CERTIFICATE NUMBER"] || "")}" ${checked ? "checked" : ""}>`
-          : "";
+        const checked = state.selectedDepositIds.includes(Number(row.id));
+        const selector = `<input class="combined-deposit-checkbox" type="checkbox" data-deposit-select-id="${escapeHtml(row.id)}" aria-label="Select ${escapeHtml(row["GIC TYPE"] || "deposit")} ${escapeHtml(row["CERTIFICATE NUMBER"] || "")}" ${checked ? "checked" : ""}>`;
         return `<div class="deposit-cell">${selector}<span class="deposit-symbol" aria-hidden="true">▤</span><span><strong>${escapeHtml(row["GIC TYPE"] || "Deposit")}</strong><small>Certificate ${escapeHtml(row["CERTIFICATE NUMBER"] || "—")} · #${escapeHtml(row.id)}</small></span></div>`;
       } },
       { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
@@ -260,16 +257,6 @@ const tableConfigs = {
       { key: "maturity", label: "MATURITY", sortType: "date", value: (row) => row["MATURITY DATE"], render: (row) => dateText(row["MATURITY DATE"]) },
       { key: "projected", label: "PROJECTED VALUE", sortType: "number", value: (row) => row["PROJECTED MATURITY VALUE"], render: (row) => amount(row["PROJECTED MATURITY VALUE"]) },
       { key: "status", label: "STATUS", filterType: "select", filterLabel: "All statuses", value: depositStatus, render: (row) => `<span class="status-pill ${row.has_withdrawal || row.has_partial_withdrawal ? "closed" : ""}">${escapeHtml(depositStatus(row))}</span>` },
-      { key: "actions", label: "ACTIONS", sortable: false, filterable: false, value: () => "", render: (row) => {
-        const closed = Boolean(row.has_withdrawal);
-        const partiallyWithdrawn = Boolean(row.has_partial_withdrawal);
-        const eligible = !closed && !partiallyWithdrawn && Boolean(row["MATURITY DATE"]);
-        const status = depositStatus(row);
-        return `<div class="deposit-actions">
-          <button class="renew-button" type="button" data-renew-id="${escapeHtml(row.id)}" ${eligible ? "" : "disabled"}>${closed || partiallyWithdrawn ? status : eligible ? "Renew" : "No maturity date"}</button>
-          <button class="withdraw-button" type="button" data-withdraw-id="${escapeHtml(row.id)}" ${closed || partiallyWithdrawn ? "disabled" : ""}>${closed ? "Closed" : partiallyWithdrawn ? "Partial recorded" : "Withdraw"}</button>
-        </div>`;
-      } },
     ],
   },
   withdrawals: {
@@ -439,12 +426,39 @@ function renderTable(config) {
   }).join("")}</tr>`).join("");
 }
 
-function updateCombinedWithdrawalButton() {
-  const button = document.querySelector("#combine-withdrawals-button");
-  if (!button) return;
-  const count = state.combinedDepositIds.length;
-  button.disabled = count < 2;
-  button.textContent = count > 0 ? `Withdraw selected (${count})` : "Withdraw selected";
+function updateDepositActionButtons() {
+  const renewButton = document.querySelector("#renew-selected-button");
+  const withdrawButton = document.querySelector("#withdraw-selected-button");
+  if (!renewButton || !withdrawButton) return;
+
+  const selected = state.selectedDepositIds
+    .map((id) => state.deposits.find((deposit) => Number(deposit.id) === id))
+    .filter(Boolean);
+  const count = selected.length;
+  renewButton.disabled = count !== 1 ||
+    Boolean(selected[0]?.has_withdrawal || selected[0]?.has_partial_withdrawal) ||
+    !selected[0]?.["MATURITY DATE"];
+  renewButton.textContent = count > 0 ? `Renew selected (${count})` : "Renew selected";
+
+  const open = selected.every((deposit) =>
+    !deposit.has_withdrawal && !deposit.has_partial_withdrawal);
+  let withdrawalEligible = count === 1 &&
+    withdrawalDestinationOptions(selected[0]).accounts.length > 0;
+  if (count > 1) {
+    const withinCombineLimit = count <= 50;
+    const sameAccount = selected.every((deposit) =>
+      String(deposit["ACCOUNT ID"]) === String(selected[0]["ACCOUNT ID"]));
+    const certificateNumbers = selected.map((deposit) =>
+      String(deposit["CERTIFICATE NUMBER"] || "").trim());
+    const distinctCertificates = new Set(certificateNumbers).size === certificateNumbers.length;
+    const destinations = withinCombineLimit && sameAccount && distinctCertificates
+      ? combinedWithdrawalDestinations(selected).accounts
+      : [];
+    withdrawalEligible = withinCombineLimit && sameAccount &&
+      distinctCertificates && destinations.length > 0;
+  }
+  withdrawButton.disabled = count === 0 || !open || !withdrawalEligible;
+  withdrawButton.textContent = count > 0 ? `Withdraw selected (${count})` : "Withdraw selected";
 }
 
 function clearTableFilters(config) {
@@ -482,15 +496,16 @@ async function loadData() {
     state.deposits = data.deposits;
     state.withdrawals = data.withdrawals;
     state.transactions = data.transactions;
-    const openIds = new Set(openDeposits().map((deposit) => Number(deposit.id)));
-    state.combinedDepositIds = state.combinedDepositIds.filter((id) => openIds.has(id));
+    const depositIds = new Set(state.deposits.map((deposit) => Number(deposit.id)));
+    state.selectedDepositIds = state.selectedDepositIds
+      .filter((id) => depositIds.has(id));
     Object.values(tableConfigs).forEach(updateTableFilterOptions);
     render();
   } catch (error) {
     elements.error.textContent = `${error.message} Make sure the app is running with Netlify Dev and DATABASE_URL is set.`;
     elements.error.hidden = false;
     elements.accountsBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Account data is unavailable.</td></tr>';
-    elements.depositBody.innerHTML = '<tr><td colspan="10" class="empty-cell">Deposit data is unavailable.</td></tr>';
+    elements.depositBody.innerHTML = '<tr><td colspan="9" class="empty-cell">Deposit data is unavailable.</td></tr>';
     elements.withdrawalBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Withdrawal data is unavailable.</td></tr>';
     elements.transactionsBody.innerHTML = '<tr><td colspan="9" class="empty-cell">Transaction data is unavailable.</td></tr>';
     elements.totalPrincipal.textContent = "—";
@@ -507,7 +522,7 @@ function showLogin() {
   state.deposits = [];
   state.withdrawals = [];
   state.transactions = [];
-  state.combinedDepositIds = [];
+  state.selectedDepositIds = [];
   elements.error.hidden = true;
   loginError.hidden = true;
   loginForm.reset();
@@ -827,11 +842,11 @@ function combinedWithdrawalDestinations(deposits) {
 }
 
 function openCombinedWithdrawal() {
-  const selected = state.combinedDepositIds
+  const selected = state.selectedDepositIds
     .map((id) => state.deposits.find((deposit) => Number(deposit.id) === id))
     .filter(Boolean);
-  if (selected.length < 2) {
-    showToast("Select at least two open deposits to combine.", true);
+  if (selected.length < 2 || selected.length > 50) {
+    showToast("Select between 2 and 50 open deposits to combine.", true);
     return;
   }
   if (selected.some((deposit) =>
@@ -919,7 +934,7 @@ async function submitCombinedWithdrawal(event) {
     });
     const result = await readApiResponse(response);
     if (!response.ok) throw new Error(result.error || "The combined withdrawal could not be completed.");
-    state.combinedDepositIds = [];
+    state.selectedDepositIds = [];
     elements.combineWithdrawDialog.close();
     showToast(`${result.withdrawalCount} withdrawals saved as one transaction.`);
     await loadData();
@@ -1207,43 +1222,36 @@ window.addEventListener("hashchange", () => showCategory(window.location.hash.sl
 document.querySelector("#refresh-button").addEventListener("click", loadData);
 loginForm.addEventListener("submit", signIn);
 document.querySelector("#logout-button").addEventListener("click", lockDashboard);
-elements.depositBody.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-renew-id]");
-  const withdrawButton = event.target.closest("[data-withdraw-id]");
-  if (button && !button.disabled) {
-    const deposit = state.deposits.find((entry) => String(entry.id) === button.dataset.renewId);
-    if (deposit) openRenewal(deposit);
-    return;
-  }
-  if (!withdrawButton || withdrawButton.disabled) return;
-  const deposit = state.deposits.find((entry) => String(entry.id) === withdrawButton.dataset.withdrawId);
-  if (deposit) openWithdrawal(deposit);
-});
 elements.depositBody.addEventListener("change", (event) => {
-  const checkbox = event.target.closest("[data-combine-id]");
+  const checkbox = event.target.closest("[data-deposit-select-id]");
   if (!checkbox) return;
-  const deposit = state.deposits.find((entry) => String(entry.id) === checkbox.dataset.combineId);
-  if (!deposit) return;
+  const depositId = Number(checkbox.dataset.depositSelectId);
   if (checkbox.checked) {
-    const selectedDeposit = state.deposits.find((entry) =>
-      Number(entry.id) === state.combinedDepositIds[0]);
-    if (selectedDeposit &&
-        String(selectedDeposit["ACCOUNT ID"]) !== String(deposit["ACCOUNT ID"])) {
-      checkbox.checked = false;
-      showToast("Combined withdrawals must use deposits under the same account.", true);
-      return;
-    }
-    if (!state.combinedDepositIds.includes(Number(deposit.id))) {
-      state.combinedDepositIds.push(Number(deposit.id));
+    if (!state.selectedDepositIds.includes(depositId)) {
+      state.selectedDepositIds.push(depositId);
     }
   } else {
-    state.combinedDepositIds = state.combinedDepositIds
-      .filter((id) => id !== Number(deposit.id));
+    state.selectedDepositIds = state.selectedDepositIds.filter((id) => id !== depositId);
   }
   renderTable(tableConfigs.deposits);
-  updateCombinedWithdrawalButton();
+  updateDepositActionButtons();
 });
-document.querySelector("#combine-withdrawals-button").addEventListener("click", openCombinedWithdrawal);
+document.querySelector("#renew-selected-button").addEventListener("click", () => {
+  if (state.selectedDepositIds.length !== 1) return;
+  const deposit = state.deposits.find((entry) =>
+    Number(entry.id) === state.selectedDepositIds[0]);
+  if (deposit) openRenewal(deposit);
+});
+document.querySelector("#withdraw-selected-button").addEventListener("click", () => {
+  const selected = state.selectedDepositIds
+    .map((id) => state.deposits.find((deposit) => Number(deposit.id) === id))
+    .filter(Boolean);
+  if (selected.length === 1) {
+    openWithdrawal(selected[0]);
+  } else if (selected.length > 1) {
+    openCombinedWithdrawal();
+  }
+});
 elements.withdrawForm.addEventListener("submit", submitWithdrawal);
 elements.withdrawalType.forEach((input) => input.addEventListener("change", updateWithdrawalForm));
 document.querySelector("#close-withdraw-dialog").addEventListener("click", () => elements.withdrawDialog.close());

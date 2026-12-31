@@ -151,13 +151,6 @@ tbody tr:last-child td { border-bottom: 0; }
 .rate-pill { padding: 4px 7px; border-radius: 5px; background: #f0f5f0; color: #4f7e5b; font-size: 9px; font-weight: 700; }
 .status-pill { display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; border-radius: 20px; background: #eef5ef; color: #568061; font-size: 8px; font-weight: 600; }
 .status-pill.closed { background: #f3f4f3; color: #828c85; }
-.renew-button { padding: 6px 9px; border: 1px solid #dce8de; border-radius: 6px; background: #fff; color: #3f7750; font-size: 9px; font-weight: 700; transition: .15s ease; }
-.renew-button:hover:not(:disabled) { border-color: #36714c; background: #f1f7f2; }
-.renew-button:disabled { border-color: transparent; background: transparent; color: #a5ada7; cursor: default; }
-.deposit-actions { display: flex; align-items: center; gap: 5px; }
-.withdraw-button { padding: 6px 9px; border: 1px solid #e6e9e6; border-radius: 6px; background: #fff; color: #6f7c73; font-size: 9px; font-weight: 600; }
-.withdraw-button:hover:not(:disabled) { border-color: #bed4c3; background: #f4f8f4; color: #39734d; }
-.withdraw-button:disabled { border-color: transparent; background: transparent; color: #a5ada7; cursor: default; }
 .loading-cell, .empty-cell { height: 76px; color: #98a29b; text-align: center; }
 .withdrawal-table td { height: 47px; }
 .withdrawal-label { color: #344339; font-weight: 600; }
