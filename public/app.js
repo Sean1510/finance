@@ -305,14 +305,14 @@ function renderTransactionMatchCell(transaction) {
       : `Withdrawal ${link.certificate_number || `#${link.withdrawal_deposit_id || "—"}`}`).join(", ")
     : receipt
       ? `Receipt · ${receipt.MERCHANT || receipt["FILE NAME"] || `#${receipt.id}`}`
-      : "No match";
+      : "Unmatched";
   const activityButton = links.length || !receipt
-    ? `<button class="button-secondary transaction-match-button" type="button" data-match-transaction="${escapeHtml(transaction.id)}">${links.length ? "Edit activity" : "Match activity"}</button>`
+    ? `<button class="button-secondary transaction-match-button" type="button" title="${links.length ? "Edit activity match" : "Match deposit or withdrawal"}" aria-label="${links.length ? "Edit activity match" : "Match deposit or withdrawal"}" data-match-transaction="${escapeHtml(transaction.id)}"><span aria-hidden="true">⇄</span> Activity</button>`
     : "";
   const receiptButton = transaction.DIRECTION === "Outcome" && !links.length
-    ? `<button class="button-secondary transaction-match-button" type="button" data-match-receipt-transaction="${escapeHtml(transaction.id)}">${receipt ? "Edit receipt" : "Match receipt"}</button>`
+    ? `<button class="button-secondary transaction-match-button" type="button" title="${receipt ? "Edit receipt match" : "Match a receipt"}" aria-label="${receipt ? "Edit receipt match" : "Match a receipt"}" data-match-receipt-transaction="${escapeHtml(transaction.id)}"><span aria-hidden="true">▤</span> Receipt</button>`
     : "";
-  return `<span class="transaction-match-cell"><span class="match-status">${escapeHtml(label)}</span>${activityButton}${receiptButton}</span>`;
+  return `<span class="transaction-match-cell"><span class="match-status">${escapeHtml(label)}</span><span class="transaction-match-actions">${activityButton}${receiptButton}</span></span>`;
 }
 
 function merchantTokens(value) {
