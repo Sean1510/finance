@@ -315,120 +315,6 @@ function renderTransactionMatchCell(transaction) {
   return `<span class="transaction-match-cell"><span class="match-status">${escapeHtml(label)}</span><span class="transaction-match-actions">${activityButton}${receiptButton}</span></span>`;
 }
 
-function merchantTokens(value) {
-  const ignored = new Set([
-    "canada", "canadian", "inc", "ltd", "limited", "corp", "corporation",
-    "store", "location", "online", "purchase", "debit", "credit", "visa",
-    "mastercard", "mc", "ca", "on", "ontario",
-  ]);
-  return new Set(String(value || "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z]+/g, " ")
-    .split(/\s+/)
-    .filter((token) => token.length > 1 && !ignored.has(token)));
-}
-
-function receiptMerchantCoverage(merchant, description) {
-  const merchantWords = merchantTokens(merchant);
-  if (!merchantWords.size) return 0;
-  const descriptionWords = merchantTokens(description);
-  let matches = 0;
-  for (const word of merchantWords) {
-    if (descriptionWords.has(word)) matches += 1;
-  }
-  return matches / merchantWords.size;
-}
-
-function transactionCardSuffixMatches(transaction) {
-  const maskedDigits = String(transaction.DESCRIPTION || "")
-    .match(/\b(\d{4})\*{3,}(\d{4})\b/);
-  const accountDigits = String(transaction.account_number || "").replace(/\D/g, "");
-  return Boolean(maskedDigits && accountDigits.length >= 8 &&
-    accountDigits.startsWith(maskedDigits[1]) &&
-    accountDigits.endsWith(maskedDigits[2]));
-}
-
-function receiptMatchCandidate(transaction, receipt) {
-  const receiptDateText = String(receipt["RECEIPT DATE"] || "").slice(0, 10);
-  const transactionDateText = String(transaction["TRANSACTION DATE"] || "").slice(0, 10);
-  const receiptDate = receiptDateText
-    ? new Date(`${receiptDateText}T00:00:00.000Z`).getTime()
-    : null;
-  const transactionDate = transactionDateText
-    ? new Date(`${transactionDateText}T00:00:00.000Z`).getTime()
-    : null;
-  const dayDifference = receiptDate !== null && transactionDate !== null
-    ? Math.abs(transactionDate - receiptDate) / (24 * 60 * 60 * 1000)
-    : null;
-  const receiptTotal = Number(receipt.TOTAL);
-  const hasTotal = receipt.TOTAL !== null && receipt.TOTAL !== undefined &&
-    receipt.TOTAL !== "" && Number.isFinite(receiptTotal);
-  const amountDifference = hasTotal
-    ? Math.abs(Math.round(Number(transaction.AMOUNT) * 100) -
-      Math.round(receiptTotal * 100)) / 100
-    : null;
-  const merchantCoverage = receiptMerchantCoverage(
-    receipt.MERCHANT,
-    transaction.DESCRIPTION,
-  );
-  const cardSuffixMatches = transactionCardSuffixMatches(transaction);
-  let score = 0;
-  const reasons = [];
-  if (amountDifference !== null) {
-    if (amountDifference === 0) {
-      score += 50;
-      reasons.push("exact amount");
-    } else if (amountDifference <= 0.05) {
-      score += 40;
-      reasons.push("amount within $0.05");
-    } else if (amountDifference <= 1) {
-      score += 28;
-      reasons.push("amount within $1");
-    } else if (amountDifference <= 5) {
-      score += 15;
-      reasons.push("amount within $5");
-    }
-  }
-  if (merchantCoverage > 0) {
-    score += Math.round(30 * merchantCoverage);
-    reasons.push(merchantCoverage === 1 ? "merchant matches" : "merchant partly matches");
-  }
-  if (cardSuffixMatches) {
-    score += 10;
-    reasons.push("card digits match");
-  }
-  if (dayDifference !== null) {
-    if (dayDifference <= 3) {
-      score += 15;
-      reasons.push("date within 3 days");
-    } else if (dayDifference <= 14) {
-      score += 10;
-      reasons.push("date within 14 days");
-    } else if (dayDifference <= 45) {
-      score += 3;
-      reasons.push("date within 45 days");
-    }
-  }
-  return {
-    receipt,
-    score,
-    dayDifference,
-    amountDifference,
-    merchantCoverage,
-    cardSuffixMatches,
-    reasons,
-    searchText: [
-      receipt.MERCHANT,
-      receipt["FILE NAME"],
-      receipt["RECEIPT DATE"],
-      receipt.TOTAL,
-      receipt.STATUS,
-    ].join(" ").toLowerCase(),
-  };
-}
-
 function renderTransactionReceiptOptions() {
   const transaction = state.selectedReceiptMatchTransaction;
   if (!transaction) return;
@@ -436,7 +322,7 @@ function renderTransactionReceiptOptions() {
   const candidates = state.receipts
     .filter((receipt) =>
       String(receipt["ACCOUNT ID"]) === String(transaction["ACCOUNT ID"]))
-    .map((receipt) => receiptMatchCandidate(transaction, receipt))
+    .map((receipt) => FinanceReceiptMatching.receiptMatchCandidate(transaction, receipt))
     .filter((candidate) => !search || candidate.searchText.includes(search))
     .sort((left, right) =>
       right.score - left.score ||
@@ -1681,39 +1567,12 @@ async function submitReceiptUpload(event) {
 }
 
 function matchingTransactions(receipt) {
-  const receiptDate = receipt["RECEIPT DATE"]
-    ? new Date(`${String(receipt["RECEIPT DATE"]).slice(0, 10)}T00:00:00.000Z`).getTime()
-    : null;
-  const receiptTotal = Number(receipt.TOTAL);
-  const linkedElsewhere = new Set(state.receipts
-    .filter((entry) => Number(entry.id) !== Number(receipt.id))
-    .map((entry) => Number(entry["TRANSACTION ID"]))
-    .filter(Boolean));
-  return state.transactions
-    .filter((transaction) =>
-      String(transaction["ACCOUNT ID"]) === String(receipt["ACCOUNT ID"]) &&
-      (!linkedElsewhere.has(Number(transaction.id)) ||
-        Number(transaction.id) === Number(receipt["TRANSACTION ID"])))
-    .map((transaction) => {
-      const date = new Date(`${String(transaction["TRANSACTION DATE"]).slice(0, 10)}T00:00:00.000Z`).getTime();
-      const dayDifference = receiptDate === null
-        ? 0
-        : Math.abs(date - receiptDate) / (24 * 60 * 60 * 1000);
-      const amountDifference = Number.isFinite(receiptTotal)
-        ? Math.abs(Number(transaction.AMOUNT) - receiptTotal)
-        : 0;
-      return { transaction, dayDifference, amountDifference };
-    })
-    .filter(({ dayDifference, amountDifference }) =>
-      receiptDate === null || (dayDifference <= 14 && amountDifference <= 5))
-    .sort((left, right) =>
-      left.dayDifference - right.dayDifference ||
-      left.amountDifference - right.amountDifference)
-    .slice(0, 30)
-    .map(({ transaction, dayDifference, amountDifference }) => ({
-      transaction,
-      suggested: dayDifference <= 3 && amountDifference <= 0.01,
-    }));
+  return FinanceReceiptMatching.matchingTransactions(
+    state.transactions,
+    state.transactionLinks,
+    state.receipts,
+    receipt,
+  );
 }
 
 function addReceiptExpenseLine(expense = {}) {
@@ -1806,9 +1665,15 @@ function openReceiptReview(receipt) {
   }
 
   elements.receiptTransactionMatch.replaceChildren(new Option("Do not match yet", ""));
-  matchingTransactions(receipt).forEach(({ transaction, suggested }) => {
+  const transactionCandidates = matchingTransactions(receipt);
+  const matchHelp = document.querySelector("#receipt-transaction-match-help");
+  matchHelp.textContent = transactionCandidates.length
+    ? "Suggestions are ranked by amount, merchant/card text, and date. Date is flexible for credit-card purchases; confirm your choice."
+    : "No eligible unmatched Outcome transactions were found for this account. Check the account, transaction direction, or existing matches.";
+  transactionCandidates.forEach(({ transaction, suggested, reasons }) => {
     const description = transaction.DESCRIPTION || transaction.CATEGORY || transaction.DIRECTION;
-    const label = `${dateText(transaction["TRANSACTION DATE"])} · ${amount(transaction.AMOUNT)} · ${description}${suggested ? " · suggested" : ""}`;
+    const reasonText = reasons.length ? ` · ${reasons.slice(0, 3).join(", ")}` : "";
+    const label = `${dateText(transaction["TRANSACTION DATE"])} · ${amount(transaction.AMOUNT)} · ${description}${suggested ? " · suggested" : ""}${reasonText}`;
     elements.receiptTransactionMatch.add(new Option(label, String(transaction.id)));
   });
   elements.receiptTransactionMatch.value = receipt["TRANSACTION ID"]

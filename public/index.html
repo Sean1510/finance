@@ -596,7 +596,7 @@
               <label class="form-field"><span>Merchant</span><input name="merchant" type="text" maxlength="200" required></label>
               <label class="form-field"><span>Receipt date</span><input name="receiptDate" type="date" required></label>
               <label class="form-field"><span>Receipt total</span><div class="input-prefix"><span>$</span><input name="total" type="number" min="0" step="0.01" required></div></label>
-              <label class="form-field full-field"><span>Matching bank transaction</span><select name="transactionId" id="receipt-transaction-match"></select><small>Suggestions match the selected account, date, and amount. You can change the match.</small></label>
+              <label class="form-field full-field"><span>Matching bank transaction</span><select name="transactionId" id="receipt-transaction-match"></select><small id="receipt-transaction-match-help"></small></label>
             </div>
             <div class="expense-line-heading">
               <h3>Expense line items</h3>
@@ -689,6 +689,7 @@
     <datalist id="expense-category-options"></datalist>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="/csv.js" defer></script>
+    <script src="/receipt-matching.js" defer></script>
     <script src="/app.js" defer></script>
   </body>
 </html>
