@@ -10,6 +10,8 @@ const state = {
   selectedTransactionIds: [],
   selectedTransaction: null,
   pendingTransactionLinkIds: [],
+  selectedReceiptMatchTransaction: null,
+  pendingReceiptMatchId: null,
   receipts: [],
   expenses: [],
   selectedDeposit: null,
@@ -46,6 +48,13 @@ const elements = {
   transactionLinkSearch: document.querySelector("#transaction-link-search"),
   transactionLinkOptions: document.querySelector("#transaction-link-options"),
   transactionLinkSummary: document.querySelector("#transaction-link-summary"),
+  transactionReceiptDialog: document.querySelector("#transaction-receipt-dialog"),
+  transactionReceiptForm: document.querySelector("#transaction-receipt-form"),
+  transactionReceiptError: document.querySelector("#transaction-receipt-error"),
+  transactionReceiptDetails: document.querySelector("#transaction-receipt-details"),
+  transactionReceiptSearch: document.querySelector("#transaction-receipt-search"),
+  transactionReceiptOptions: document.querySelector("#transaction-receipt-options"),
+  transactionReceiptSummary: document.querySelector("#transaction-receipt-summary"),
   expenseItemsHead: document.querySelector("#expense-items-head"),
   expenseItemsBody: document.querySelector("#expense-items-body"),
   receiptsHead: document.querySelector("#receipts-head"),
@@ -288,15 +297,223 @@ function transactionLinksFor(transactionId) {
 
 function renderTransactionMatchCell(transaction) {
   const links = transactionLinksFor(transaction.id);
-  if (transaction.receipt_matched && !links.length) {
-    return '<span class="match-status">Receipt matched</span>';
-  }
+  const receipt = state.receipts.find((entry) =>
+    Number(entry["TRANSACTION ID"]) === Number(transaction.id));
   const label = links.length
     ? links.map((link) => link["DEPOSIT ID"]
       ? `Deposit ${link.certificate_number || `#${link["DEPOSIT ID"]}`}`
       : `Withdrawal ${link.certificate_number || `#${link.withdrawal_deposit_id || "—"}`}`).join(", ")
-    : "No match";
-  return `<span class="transaction-match-cell"><span class="match-status">${escapeHtml(label)}</span><button class="button-secondary transaction-match-button" type="button" data-match-transaction="${escapeHtml(transaction.id)}">${links.length ? "Edit" : "Match"}</button></span>`;
+    : receipt
+      ? `Receipt · ${receipt.MERCHANT || receipt["FILE NAME"] || `#${receipt.id}`}`
+      : "No match";
+  const activityButton = links.length || !receipt
+    ? `<button class="button-secondary transaction-match-button" type="button" data-match-transaction="${escapeHtml(transaction.id)}">${links.length ? "Edit activity" : "Match activity"}</button>`
+    : "";
+  const receiptButton = transaction.DIRECTION === "Outcome" && !links.length
+    ? `<button class="button-secondary transaction-match-button" type="button" data-match-receipt-transaction="${escapeHtml(transaction.id)}">${receipt ? "Edit receipt" : "Match receipt"}</button>`
+    : "";
+  return `<span class="transaction-match-cell"><span class="match-status">${escapeHtml(label)}</span>${activityButton}${receiptButton}</span>`;
+}
+
+function merchantTokens(value) {
+  const ignored = new Set([
+    "canada", "canadian", "inc", "ltd", "limited", "corp", "corporation",
+    "store", "location", "online", "purchase", "debit", "credit", "visa",
+    "mastercard", "mc", "ca", "on", "ontario",
+  ]);
+  return new Set(String(value || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z]+/g, " ")
+    .split(/\s+/)
+    .filter((token) => token.length > 1 && !ignored.has(token)));
+}
+
+function receiptMerchantCoverage(merchant, description) {
+  const merchantWords = merchantTokens(merchant);
+  if (!merchantWords.size) return 0;
+  const descriptionWords = merchantTokens(description);
+  let matches = 0;
+  for (const word of merchantWords) {
+    if (descriptionWords.has(word)) matches += 1;
+  }
+  return matches / merchantWords.size;
+}
+
+function transactionCardSuffixMatches(transaction) {
+  const maskedDigits = String(transaction.DESCRIPTION || "")
+    .match(/\b(\d{4})\*{3,}(\d{4})\b/);
+  const accountDigits = String(transaction.account_number || "").replace(/\D/g, "");
+  return Boolean(maskedDigits && accountDigits.length >= 8 &&
+    accountDigits.startsWith(maskedDigits[1]) &&
+    accountDigits.endsWith(maskedDigits[2]));
+}
+
+function receiptMatchCandidate(transaction, receipt) {
+  const receiptDateText = String(receipt["RECEIPT DATE"] || "").slice(0, 10);
+  const transactionDateText = String(transaction["TRANSACTION DATE"] || "").slice(0, 10);
+  const receiptDate = receiptDateText
+    ? new Date(`${receiptDateText}T00:00:00.000Z`).getTime()
+    : null;
+  const transactionDate = transactionDateText
+    ? new Date(`${transactionDateText}T00:00:00.000Z`).getTime()
+    : null;
+  const dayDifference = receiptDate !== null && transactionDate !== null
+    ? Math.abs(transactionDate - receiptDate) / (24 * 60 * 60 * 1000)
+    : null;
+  const receiptTotal = Number(receipt.TOTAL);
+  const hasTotal = receipt.TOTAL !== null && receipt.TOTAL !== undefined &&
+    receipt.TOTAL !== "" && Number.isFinite(receiptTotal);
+  const amountDifference = hasTotal
+    ? Math.abs(Math.round(Number(transaction.AMOUNT) * 100) -
+      Math.round(receiptTotal * 100)) / 100
+    : null;
+  const merchantCoverage = receiptMerchantCoverage(
+    receipt.MERCHANT,
+    transaction.DESCRIPTION,
+  );
+  const cardSuffixMatches = transactionCardSuffixMatches(transaction);
+  let score = 0;
+  const reasons = [];
+  if (amountDifference !== null) {
+    if (amountDifference === 0) {
+      score += 50;
+      reasons.push("exact amount");
+    } else if (amountDifference <= 0.05) {
+      score += 40;
+      reasons.push("amount within $0.05");
+    } else if (amountDifference <= 1) {
+      score += 28;
+      reasons.push("amount within $1");
+    } else if (amountDifference <= 5) {
+      score += 15;
+      reasons.push("amount within $5");
+    }
+  }
+  if (merchantCoverage > 0) {
+    score += Math.round(30 * merchantCoverage);
+    reasons.push(merchantCoverage === 1 ? "merchant matches" : "merchant partly matches");
+  }
+  if (cardSuffixMatches) {
+    score += 10;
+    reasons.push("card digits match");
+  }
+  if (dayDifference !== null) {
+    if (dayDifference <= 3) {
+      score += 15;
+      reasons.push("date within 3 days");
+    } else if (dayDifference <= 14) {
+      score += 10;
+      reasons.push("date within 14 days");
+    } else if (dayDifference <= 45) {
+      score += 3;
+      reasons.push("date within 45 days");
+    }
+  }
+  return {
+    receipt,
+    score,
+    dayDifference,
+    amountDifference,
+    merchantCoverage,
+    cardSuffixMatches,
+    reasons,
+    searchText: [
+      receipt.MERCHANT,
+      receipt["FILE NAME"],
+      receipt["RECEIPT DATE"],
+      receipt.TOTAL,
+      receipt.STATUS,
+    ].join(" ").toLowerCase(),
+  };
+}
+
+function renderTransactionReceiptOptions() {
+  const transaction = state.selectedReceiptMatchTransaction;
+  if (!transaction) return;
+  const search = elements.transactionReceiptSearch.value.trim().toLowerCase();
+  const candidates = state.receipts
+    .filter((receipt) =>
+      String(receipt["ACCOUNT ID"]) === String(transaction["ACCOUNT ID"]))
+    .map((receipt) => receiptMatchCandidate(transaction, receipt))
+    .filter((candidate) => !search || candidate.searchText.includes(search))
+    .sort((left, right) =>
+      right.score - left.score ||
+      (left.amountDifference ?? Number.POSITIVE_INFINITY) -
+        (right.amountDifference ?? Number.POSITIVE_INFINITY) ||
+      (left.dayDifference ?? Number.POSITIVE_INFINITY) -
+        (right.dayDifference ?? Number.POSITIVE_INFINITY) ||
+      Number(right.receipt.id) - Number(left.receipt.id))
+    .slice(0, 50);
+
+  const noneChecked = state.pendingReceiptMatchId === null;
+  const noneOption = `
+    <label class="transaction-link-option">
+      <input type="radio" name="receipt-match-choice" value="" ${noneChecked ? "checked" : ""}>
+      <span><strong>Do not match a receipt</strong><small>Clear any existing receipt match for this transaction.</small></span>
+    </label>`;
+  const receiptOptions = candidates.map((candidate) => {
+    const receipt = candidate.receipt;
+    const alreadyMatched = Boolean(receipt["TRANSACTION ID"]) &&
+      Number(receipt["TRANSACTION ID"]) !== Number(transaction.id);
+    const title = receipt.MERCHANT || receipt["FILE NAME"] || `Receipt #${receipt.id}`;
+    const meta = [
+      dateText(receipt["RECEIPT DATE"]),
+      amount(receipt.TOTAL),
+      receipt.STATUS || "Needs review",
+    ].join(" · ");
+    const scoreLabel = candidate.score >= 65
+      ? "Strong suggestion"
+      : candidate.score >= 35
+        ? "Possible match"
+        : "Manual review";
+    const reasons = candidate.reasons.length
+      ? candidate.reasons.join(" · ")
+      : "No amount, merchant, or date details to compare yet";
+    const checked = Number(receipt.id) === state.pendingReceiptMatchId;
+    return `
+      <label class="transaction-link-option ${candidate.score >= 65 ? "suggested" : ""}">
+        <input type="radio" name="receipt-match-choice" value="${escapeHtml(receipt.id)}" ${checked ? "checked" : ""} ${alreadyMatched ? "disabled" : ""}>
+        <span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(meta)} · ${escapeHtml(reasons)}</small></span>
+        <span class="transaction-link-badge">${alreadyMatched ? "Already matched" : scoreLabel}</span>
+      </label>`;
+  }).join("");
+  elements.transactionReceiptOptions.innerHTML = candidates.length
+    ? `${noneOption}${receiptOptions}`
+    : `${noneOption}<p class="empty-cell">No receipts found for this account.</p>`;
+  updateTransactionReceiptSummary();
+}
+
+function updateTransactionReceiptSummary() {
+  if (state.pendingReceiptMatchId === null) {
+    elements.transactionReceiptSummary.textContent =
+      "No receipt selected. Saving will remove any existing receipt match.";
+    return;
+  }
+  const receipt = state.receipts.find((entry) =>
+    Number(entry.id) === state.pendingReceiptMatchId);
+  elements.transactionReceiptSummary.textContent = receipt
+    ? `Selected: ${receipt.MERCHANT || receipt["FILE NAME"] || `Receipt #${receipt.id}`} · ${amount(receipt.TOTAL)}`
+    : "Select a receipt to match.";
+}
+
+function openTransactionReceiptMatch(transaction) {
+  if (transaction.DIRECTION !== "Outcome") return;
+  if (transactionLinksFor(transaction.id).length) {
+    showToast("Clear the deposit or withdrawal match before matching a receipt.", true);
+    return;
+  }
+  state.selectedReceiptMatchTransaction = transaction;
+  const receipt = state.receipts.find((entry) =>
+    Number(entry["TRANSACTION ID"]) === Number(transaction.id));
+  state.pendingReceiptMatchId = receipt ? Number(receipt.id) : null;
+  elements.transactionReceiptError.hidden = true;
+  elements.transactionReceiptSearch.value = "";
+  elements.transactionReceiptDetails.textContent =
+    `${dateText(transaction["TRANSACTION DATE"])} · ${amount(transaction.AMOUNT)} · ${transaction.DESCRIPTION || "Outcome"} · ${transaction.bank_name || "Bank"} ${maskedAccountNumber(transaction.account_number)}. Choose a receipt for this account.`;
+  renderTransactionReceiptOptions();
+  elements.transactionReceiptDialog.showModal();
 }
 
 function transactionLinkCandidate(transaction, record, type) {
@@ -535,7 +752,7 @@ const tableConfigs = {
       { key: "category", label: "CATEGORY", filterType: "select", filterLabel: "All categories", value: (row) => row.CATEGORY },
       { key: "description", label: "DESCRIPTION", value: (row) => row.DESCRIPTION },
       { key: "source", label: "SOURCE", filterType: "select", filterLabel: "All sources", value: (row) => row.SOURCE || "Manual" },
-      { key: "match", label: "DEPOSIT / WITHDRAWAL", sortable: false, filterable: false, value: () => "", render: (row) => renderTransactionMatchCell(row) },
+      { key: "match", label: "MATCH / RECEIPT", sortable: false, filterable: false, value: () => "", render: (row) => renderTransactionMatchCell(row) },
     ],
   },
   expenseItems: {
@@ -1343,6 +1560,41 @@ async function submitTransactionLinks(event) {
   } finally {
     button.disabled = false;
     button.textContent = "Save matches";
+  }
+}
+
+async function submitTransactionReceiptMatch(event) {
+  event.preventDefault();
+  const transaction = state.selectedReceiptMatchTransaction;
+  if (!transaction) return;
+  const isClearing = state.pendingReceiptMatchId === null;
+  const button = document.querySelector("#save-transaction-receipt");
+  button.disabled = true;
+  button.textContent = "Saving receipt match…";
+  elements.transactionReceiptError.hidden = true;
+  try {
+    const response = await fetch(RECEIPTS_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "matchReceipt",
+        receiptId: state.pendingReceiptMatchId,
+        transactionId: transaction.id,
+      }),
+    });
+    const result = await readApiResponse(response);
+    if (!response.ok) throw new Error(result.error || "The receipt match could not be saved.");
+    elements.transactionReceiptDialog.close();
+    state.selectedReceiptMatchTransaction = null;
+    state.pendingReceiptMatchId = null;
+    showToast(isClearing ? "Receipt match cleared." : "Receipt match saved.");
+    await loadData();
+  } catch (error) {
+    elements.transactionReceiptError.textContent = error.message;
+    elements.transactionReceiptError.hidden = false;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Save receipt match";
   }
 }
 
@@ -2269,11 +2521,37 @@ elements.transactionsBody.addEventListener("change", (event) => {
   renderTable(tableConfigs.transactions);
 });
 elements.transactionsBody.addEventListener("click", (event) => {
+  const receiptButton = event.target.closest("[data-match-receipt-transaction]");
+  if (receiptButton) {
+    const transaction = state.transactions.find((entry) =>
+      Number(entry.id) === Number(receiptButton.dataset.matchReceiptTransaction));
+    if (transaction) openTransactionReceiptMatch(transaction);
+    return;
+  }
   const button = event.target.closest("[data-match-transaction]");
   if (!button) return;
   const transaction = state.transactions.find((entry) =>
     Number(entry.id) === Number(button.dataset.matchTransaction));
   if (transaction) openTransactionLink(transaction);
+});
+elements.transactionReceiptForm.addEventListener("submit", submitTransactionReceiptMatch);
+elements.transactionReceiptSearch.addEventListener("input", renderTransactionReceiptOptions);
+elements.transactionReceiptOptions.addEventListener("change", (event) => {
+  const choice = event.target.closest('input[name="receipt-match-choice"]');
+  if (!choice) return;
+  state.pendingReceiptMatchId = choice.value ? Number(choice.value) : null;
+  updateTransactionReceiptSummary();
+});
+document.querySelector("#clear-transaction-receipt").addEventListener("click", () => {
+  state.pendingReceiptMatchId = null;
+  renderTransactionReceiptOptions();
+});
+document.querySelector("#close-transaction-receipt").addEventListener("click", () =>
+  elements.transactionReceiptDialog.close());
+document.querySelector("#cancel-transaction-receipt").addEventListener("click", () =>
+  elements.transactionReceiptDialog.close());
+elements.transactionReceiptDialog.addEventListener("click", (event) => {
+  if (event.target === elements.transactionReceiptDialog) elements.transactionReceiptDialog.close();
 });
 elements.transactionLinkForm.addEventListener("submit", submitTransactionLinks);
 elements.transactionLinkSearch.addEventListener("input", renderTransactionLinkOptions);

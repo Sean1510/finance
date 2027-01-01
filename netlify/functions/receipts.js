@@ -45,6 +45,12 @@ function validAmount(value, { allowZero = false, allowNegative = false } = {}) {
   return allowNegative ? amount !== 0 : allowZero ? amount >= 0 : amount > 0;
 }
 
+function validPositiveId(value) {
+  return (typeof value === "number" && Number.isSafeInteger(value) && value > 0) ||
+    (typeof value === "string" && /^\d+$/.test(value) &&
+      Number.isSafeInteger(Number(value)) && Number(value) > 0);
+}
+
 function validOrigin(event) {
   const origin = event.headers?.origin || event.headers?.Origin;
   const host = event.headers?.host || event.headers?.Host;
@@ -245,6 +251,90 @@ async function listReceipts(sql) {
   return respond(200, { receipts, expenses });
 }
 
+async function matchReceipt(sql, body) {
+  const transactionId = body.transactionId === "" ||
+    body.transactionId === null || body.transactionId === undefined
+    ? null
+    : Number(body.transactionId);
+  const receiptId = body.receiptId === "" ||
+    body.receiptId === null || body.receiptId === undefined
+    ? null
+    : Number(body.receiptId);
+  if (!validPositiveId(body.transactionId)) {
+    return respond(400, { error: "Choose a valid transaction." });
+  }
+  if (receiptId !== null && !validPositiveId(body.receiptId)) {
+    return respond(400, { error: "Choose a valid receipt." });
+  }
+
+  const transactions = await sql`
+    SELECT id, "ACCOUNT ID", "DIRECTION"
+    FROM "FINANCE"."TRANSACTIONS"
+    WHERE id = ${transactionId}
+  `;
+  if (!transactions[0]) return respond(404, { error: "Transaction not found." });
+  if (transactions[0].DIRECTION !== "Outcome") {
+    return respond(409, { error: "Only an Outcome purchase transaction can be matched to a receipt." });
+  }
+
+  const activityMatches = await sql`
+    SELECT id
+    FROM "FINANCE"."TRANSACTION LINKS"
+    WHERE "TRANSACTION ID" = ${transactionId}
+    LIMIT 1
+  `;
+  if (activityMatches[0]) {
+    return respond(409, { error: "This transaction is already matched to a deposit or withdrawal." });
+  }
+
+  if (receiptId !== null) {
+    const receipts = await sql`
+      SELECT id, "ACCOUNT ID", "TRANSACTION ID"
+      FROM "FINANCE"."RECEIPTS"
+      WHERE id = ${receiptId}
+    `;
+    if (!receipts[0]) return respond(404, { error: "Receipt not found." });
+    if (String(transactions[0]["ACCOUNT ID"]) !== String(receipts[0]["ACCOUNT ID"])) {
+      return respond(409, { error: "The receipt and transaction must belong to the same account." });
+    }
+    if (receipts[0]["TRANSACTION ID"] &&
+        Number(receipts[0]["TRANSACTION ID"]) !== transactionId) {
+      return respond(409, { error: "That receipt is already matched to another transaction." });
+    }
+  }
+
+  try {
+    const queries = [
+      sql`
+        UPDATE "FINANCE"."RECEIPTS"
+        SET "TRANSACTION ID" = NULL, "UPDATED AT" = NOW()
+        WHERE "TRANSACTION ID" = ${transactionId}
+          AND (${receiptId}::integer IS NULL OR id <> ${receiptId})
+      `,
+    ];
+    if (receiptId !== null) {
+      queries.push(sql`
+        UPDATE "FINANCE"."RECEIPTS"
+        SET "TRANSACTION ID" = ${transactionId}, "UPDATED AT" = NOW()
+        WHERE id = ${receiptId}
+          AND "ACCOUNT ID" = ${transactions[0]["ACCOUNT ID"]}
+          AND ("TRANSACTION ID" IS NULL OR "TRANSACTION ID" = ${transactionId})
+        RETURNING id
+      `);
+    }
+    const results = await sql.transaction(queries);
+    if (receiptId !== null && !results[1]?.[0]) {
+      return respond(409, { error: "The receipt could not be matched. It may have changed; refresh and try again." });
+    }
+    return respond(200, { transactionId, receiptId });
+  } catch (error) {
+    if (error?.code === "23505") {
+      return respond(409, { error: "That transaction was just matched to another receipt. Refresh and try again." });
+    }
+    throw error;
+  }
+}
+
 async function saveReceiptReview(sql, body) {
   const receiptId = Number(body.receiptId);
   const transactionId = body.transactionId === "" ||
@@ -422,6 +512,7 @@ exports.handler = async (event) => {
       connectLambda(event);
       return await uploadReceipt(sql, body);
     }
+    if (body.action === "matchReceipt") return await matchReceipt(sql, body);
     if (body.action === "saveReceiptReview") return await saveReceiptReview(sql, body);
     return respond(400, { error: "Choose a valid receipt action." });
   } catch (error) {

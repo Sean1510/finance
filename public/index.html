@@ -613,6 +613,30 @@
         </div>
       </form>
     </dialog>
+    <dialog id="transaction-receipt-dialog" class="renew-dialog wide-dialog" aria-labelledby="transaction-receipt-title">
+      <form id="transaction-receipt-form">
+        <div class="dialog-heading">
+          <div class="dialog-icon" aria-hidden="true">▤</div>
+          <button class="dialog-close" type="button" id="close-transaction-receipt" aria-label="Close receipt matching">×</button>
+          <p class="eyebrow">RECEIPT MATCHING</p>
+          <h2 id="transaction-receipt-title">Match transaction to receipt</h2>
+          <p id="transaction-receipt-details" class="dialog-copy"></p>
+        </div>
+        <div id="transaction-receipt-error" class="notice error-notice" role="alert" hidden></div>
+        <p class="mapping-help">Suggestions use amount, merchant text, card digits in the transaction description, and a flexible date range. Confirm the match yourself; dates are not required to be the same.</p>
+        <label class="form-field full-field">
+          <span>Search receipts for this account</span>
+          <input id="transaction-receipt-search" type="search" placeholder="Search merchant, file name, date, or total">
+        </label>
+        <div id="transaction-receipt-options" class="transaction-link-options"></div>
+        <p id="transaction-receipt-summary" class="mapping-help"></p>
+        <div class="dialog-actions">
+          <button type="button" class="button-secondary" id="clear-transaction-receipt">Clear match</button>
+          <button type="button" class="button-secondary" id="cancel-transaction-receipt">Cancel</button>
+          <button type="submit" class="button-primary" id="save-transaction-receipt">Save receipt match</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="transaction-link-dialog" class="renew-dialog wide-dialog" aria-labelledby="transaction-link-title">
       <form id="transaction-link-form">
         <div class="dialog-heading">

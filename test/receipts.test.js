@@ -10,23 +10,32 @@ process.env.SESSION_SECRET = "test-session-secret-that-is-at-least-32-characters
 let queryRows = [];
 let queryResponseQueue = null;
 let queries = [];
+let transactionQueries = null;
+let transactionResponse = null;
 let storedBlobs = [];
 let lastQrPayload = "";
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === "@neondatabase/serverless") {
     return {
-      neon: () => (strings, ...values) => {
-        const query = {
-          text: strings.join(" $parameter "),
-          values,
-          then: (resolve, reject) => Promise.resolve(
-            queryResponseQueue?.length ? queryResponseQueue.shift() : queryRows,
-          )
-            .then(resolve, reject),
+      neon: () => {
+        const sql = (strings, ...values) => {
+          const query = {
+            text: strings.join(" $parameter "),
+            values,
+            then: (resolve, reject) => Promise.resolve(
+              queryResponseQueue?.length ? queryResponseQueue.shift() : queryRows,
+            )
+              .then(resolve, reject),
+          };
+          queries.push(query);
+          return query;
         };
-        queries.push(query);
-        return query;
+        sql.transaction = async (batch) => {
+          transactionQueries = batch;
+          return transactionResponse;
+        };
+        return sql;
       },
     };
   }
@@ -85,6 +94,105 @@ test("receipt listing requires an authenticated finance session", async () => {
   const response = await handler({ httpMethod: "GET", headers: {} });
 
   assert.equal(response.statusCode, 401);
+});
+
+test("transaction receipt matching accepts same-account Outcome transactions", async () => {
+  queryResponseQueue = [
+    [{ id: 91, "ACCOUNT ID": 12, DIRECTION: "Outcome" }],
+    [],
+    [{ id: 4, "ACCOUNT ID": 12, "TRANSACTION ID": null }],
+  ];
+  transactionQueries = null;
+  transactionResponse = [[], [{ id: 4 }]];
+  queries = [];
+  const response = await handler(authenticatedEvent({
+    action: "matchReceipt",
+    receiptId: 4,
+    transactionId: 91,
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body), { transactionId: 91, receiptId: 4 });
+  assert.equal(queries.length, 5);
+  assert.equal(transactionQueries.length, 2);
+  assert.match(transactionQueries[0].text, /SET "TRANSACTION ID" = NULL/);
+  assert.match(transactionQueries[1].text, /SET "TRANSACTION ID" =/);
+  assert.ok(transactionQueries[1].values.includes(4));
+  queryResponseQueue = null;
+  transactionResponse = null;
+});
+
+test("transaction receipt matching rejects wrong account, direction, and existing activity", async () => {
+  const body = { action: "matchReceipt", receiptId: 4, transactionId: 91 };
+  queryResponseQueue = [
+    [{ id: 91, "ACCOUNT ID": 12, DIRECTION: "Outcome" }],
+    [],
+    [{ id: 4, "ACCOUNT ID": 13, "TRANSACTION ID": null }],
+  ];
+  queries = [];
+  let response = await handler(authenticatedEvent(body));
+  assert.equal(response.statusCode, 409);
+  assert.match(JSON.parse(response.body).error, /same account/);
+  assert.equal(queries.length, 3);
+
+  queryResponseQueue = [[{ id: 91, "ACCOUNT ID": 12, DIRECTION: "Income" }]];
+  queries = [];
+  response = await handler(authenticatedEvent(body));
+  assert.equal(response.statusCode, 409);
+  assert.match(JSON.parse(response.body).error, /Outcome purchase/);
+  assert.equal(queries.length, 1);
+
+  queryResponseQueue = [
+    [{ id: 91, "ACCOUNT ID": 12, DIRECTION: "Outcome" }],
+    [{ id: 3 }],
+  ];
+  queries = [];
+  response = await handler(authenticatedEvent(body));
+  assert.equal(response.statusCode, 409);
+  assert.match(JSON.parse(response.body).error, /deposit or withdrawal/);
+  assert.equal(queries.length, 2);
+  queryResponseQueue = null;
+});
+
+test("transaction receipt matching rejects a receipt already linked elsewhere", async () => {
+  queryResponseQueue = [
+    [{ id: 91, "ACCOUNT ID": 12, DIRECTION: "Outcome" }],
+    [],
+    [{ id: 4, "ACCOUNT ID": 12, "TRANSACTION ID": 80 }],
+  ];
+  transactionQueries = null;
+  queries = [];
+  const response = await handler(authenticatedEvent({
+    action: "matchReceipt",
+    receiptId: 4,
+    transactionId: 91,
+  }));
+
+  assert.equal(response.statusCode, 409);
+  assert.match(JSON.parse(response.body).error, /already matched to another transaction/);
+  assert.equal(transactionQueries, null);
+  queryResponseQueue = null;
+});
+
+test("transaction receipt match can be cleared", async () => {
+  queryResponseQueue = [
+    [{ id: 91, "ACCOUNT ID": 12, DIRECTION: "Outcome" }],
+    [],
+  ];
+  transactionQueries = null;
+  transactionResponse = [[]];
+  const response = await handler(authenticatedEvent({
+    action: "matchReceipt",
+    receiptId: null,
+    transactionId: 91,
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body), { transactionId: 91, receiptId: null });
+  assert.equal(transactionQueries.length, 1);
+  assert.match(transactionQueries[0].text, /SET "TRANSACTION ID" = NULL/);
+  queryResponseQueue = null;
+  transactionResponse = null;
 });
 
 test("receipt QR sessions store only a token hash and encode a fragment upload URL", async () => {
