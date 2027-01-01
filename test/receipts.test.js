@@ -96,6 +96,47 @@ test("receipt listing requires an authenticated finance session", async () => {
   assert.equal(response.statusCode, 401);
 });
 
+test("receipt listing returns saved line item comments", async () => {
+  queryResponseQueue = [
+    [{ id: 4, MERCHANT: "Store" }],
+    [{ id: 9, "RECEIPT ID": 4, COMMENTS: "Work supplies" }],
+  ];
+  queries = [];
+  const response = await handler({
+    ...authenticatedEvent({}),
+    httpMethod: "GET",
+    body: undefined,
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body).expenses, [
+    { id: 9, "RECEIPT ID": 4, COMMENTS: "Work supplies" },
+  ]);
+  assert.match(queries[1].text, /expense\."COMMENTS"/);
+  queryResponseQueue = null;
+});
+
+test("receipt review rejects comments longer than 500 characters before querying", async () => {
+  queries = [];
+  const response = await handler(authenticatedEvent({
+    action: "saveReceiptReview",
+    receiptId: 4,
+    merchant: "Store",
+    receiptDate: "2026-12-30",
+    total: "12.00",
+    expenses: [{
+      description: "Item",
+      amount: "12.00",
+      category: "Other",
+      comments: "x".repeat(501),
+    }],
+  }));
+
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).error, /comments must be 500 characters or fewer/);
+  assert.equal(queries.length, 0);
+});
+
 test("transaction receipt matching accepts same-account Outcome transactions", async () => {
   queryResponseQueue = [
     [{ id: 91, "ACCOUNT ID": 12, DIRECTION: "Outcome" }],
@@ -330,7 +371,7 @@ test("receipt review saves normalized expense lines and a valid account match", 
     [{ id: 91 }],
     [],
     [],
-    [{ receiptId: 4, expenseCount: 1 }],
+    [{ receiptId: 4, expenseCount: 2 }],
   ];
   const response = await handler(authenticatedEvent({
     action: "saveReceiptReview",
@@ -339,15 +380,30 @@ test("receipt review saves normalized expense lines and a valid account match", 
     merchant: " Store ",
     receiptDate: "2026-02-28",
     total: "12.00",
-    expenses: [{ description: " Item ", amount: "12", category: " Groceries " }],
+    expenses: [
+      {
+        description: " Item ",
+        amount: "12",
+        category: " Groceries ",
+        comments: "  Bought for office  ",
+      },
+      { description: "Tax", amount: "-1", category: " Adjustments " },
+    ],
   }));
 
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(JSON.parse(response.body), { receiptId: 4, expenseCount: 1 });
+  assert.deepEqual(JSON.parse(response.body), { receiptId: 4, expenseCount: 2 });
   assert.equal(queries.length, 5);
   assert.match(queries[4].text, /jsonb_to_recordset/);
+  assert.match(queries[4].text, /"COMMENTS"/);
   assert.deepEqual(JSON.parse(queries[4].values[5]), [
-    { description: "Item", amount: "12.00", category: "Groceries" },
+    {
+      description: "Item",
+      amount: "12.00",
+      category: "Groceries",
+      comments: "Bought for office",
+    },
+    { description: "Tax", amount: "-1.00", category: "Adjustments", comments: null },
   ]);
   queryResponseQueue = null;
 });

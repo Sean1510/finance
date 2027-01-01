@@ -783,6 +783,7 @@ const tableConfigs = {
       { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
       { key: "description", label: "ITEM", value: (row) => row.DESCRIPTION },
       { key: "category", label: "CATEGORY", filterType: "select", filterLabel: "All categories", value: (row) => row.CATEGORY },
+      { key: "comments", label: "COMMENTS", value: (row) => row.COMMENTS || "" },
       { key: "amount", label: "AMOUNT", sortType: "number", value: (row) => row.AMOUNT, render: (row) => amount(row.AMOUNT) },
     ],
   },
@@ -1719,6 +1720,7 @@ function addReceiptExpenseLine(expense = {}) {
     <input data-expense-description type="text" maxlength="300" placeholder="Item or tax" aria-label="Expense item description" value="${escapeHtml(expense.DESCRIPTION || "")}" required>
     <input data-expense-amount type="number" step="0.01" placeholder="Amount" aria-label="Expense item amount" value="${escapeHtml(expense.AMOUNT ?? "")}" required>
     <input data-expense-category type="text" maxlength="100" list="expense-category-options" placeholder="Category" aria-label="Expense item category" value="${escapeHtml(expense.CATEGORY || "")}" required>
+    <input class="receipt-expense-comments" data-expense-comments type="text" maxlength="500" placeholder="Optional comment" aria-label="Optional line item comment" value="${escapeHtml(expense.COMMENTS || "")}">
     <button type="button" class="line-remove-button" aria-label="Remove expense line">×</button>
   `;
   elements.receiptExpenseLines.append(line);
@@ -1793,6 +1795,7 @@ async function submitReceiptReview(event) {
       description: line.querySelector("[data-expense-description]").value,
       amount: line.querySelector("[data-expense-amount]").value,
       category: line.querySelector("[data-expense-category]").value,
+      comments: line.querySelector("[data-expense-comments]").value,
     }));
   submitButton.disabled = true;
   submitButton.textContent = "Saving receipt review…";

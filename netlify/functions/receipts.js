@@ -243,7 +243,8 @@ async function listReceipts(sql) {
         expense."RECEIPT ID",
         expense."DESCRIPTION",
         expense."AMOUNT",
-        expense."CATEGORY"
+        expense."CATEGORY",
+        expense."COMMENTS"
       FROM "FINANCE"."EXPENSES" AS expense
       ORDER BY expense."RECEIPT ID", expense.id
     `,
@@ -367,13 +368,18 @@ async function saveReceiptReview(sql, body) {
         !expense.description.trim() || expense.description.trim().length > 300 ||
         !validAmount(expense.amount, { allowNegative: true }) ||
         typeof expense.category !== "string" ||
-        !expense.category.trim() || expense.category.trim().length > 100) {
-      return respond(400, { error: "Each line item needs a description, non-zero amount, and category." });
+        !expense.category.trim() || expense.category.trim().length > 100 ||
+        (expense.comments !== undefined && expense.comments !== null &&
+          (typeof expense.comments !== "string" || expense.comments.length > 500))) {
+      return respond(400, { error: "Each line item needs a description, non-zero amount, and category; comments must be 500 characters or fewer." });
     }
     normalizedExpenses.push({
       description: expense.description.trim(),
       amount: Number(expense.amount).toFixed(2),
       category: expense.category.trim(),
+      comments: typeof expense.comments === "string"
+        ? expense.comments.trim() || null
+        : null,
     });
   }
 
@@ -441,7 +447,8 @@ async function saveReceiptReview(sql, body) {
         FROM jsonb_to_recordset(${JSON.stringify(normalizedExpenses)}::jsonb) AS row_data(
           description text,
           amount numeric,
-          category text
+          category text,
+          comments text
         )
       ),
       inserted AS (
@@ -449,9 +456,15 @@ async function saveReceiptReview(sql, body) {
           "RECEIPT ID",
           "DESCRIPTION",
           "AMOUNT",
-          "CATEGORY"
+          "CATEGORY",
+          "COMMENTS"
         )
-        SELECT updated.id, incoming.description, incoming.amount, incoming.category
+        SELECT
+          updated.id,
+          incoming.description,
+          incoming.amount,
+          incoming.category,
+          incoming.comments
         FROM updated
         CROSS JOIN incoming
         CROSS JOIN cleared
