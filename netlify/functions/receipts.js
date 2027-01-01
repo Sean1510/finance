@@ -244,7 +244,10 @@ async function listReceipts(sql) {
         expense."DESCRIPTION",
         expense."AMOUNT",
         expense."CATEGORY",
-        expense."COMMENTS"
+        expense."COMMENTS",
+        expense."UNIT PRICE",
+        expense."QUANTITY",
+        expense."TAX RATE"
       FROM "FINANCE"."EXPENSES" AS expense
       ORDER BY expense."RECEIPT ID", expense.id
     `,
@@ -364,14 +367,42 @@ async function saveReceiptReview(sql, body) {
 
   const normalizedExpenses = [];
   for (const expense of expenses) {
+    const unitPriceValue = expense?.unitPrice;
+    const quantityValue = expense?.quantity;
+    const taxRateValue = expense?.taxRate;
+    const unitPriceEmpty = unitPriceValue === undefined ||
+      unitPriceValue === null || unitPriceValue === "";
+    const taxRateEmpty = taxRateValue === undefined ||
+      taxRateValue === null || taxRateValue === "";
+    const pricingFieldsOmitted = unitPriceValue === undefined &&
+      quantityValue === undefined && taxRateValue === undefined;
+    const legacyPricing = pricingFieldsOmitted ||
+      (expense?.legacy === true && unitPriceEmpty && taxRateEmpty);
+    const quantityText = quantityValue === undefined || quantityValue === null ||
+      quantityValue === ""
+      ? "1"
+      : String(quantityValue);
+    const taxRateText = taxRateEmpty ? "" : String(taxRateValue);
+    if (expense?.comments !== undefined && expense.comments !== null &&
+        (typeof expense.comments !== "string" || expense.comments.length > 500)) {
+      return respond(400, {
+        error: "Line item comments must be 500 characters or fewer.",
+      });
+    }
     if (!expense || typeof expense.description !== "string" ||
         !expense.description.trim() || expense.description.trim().length > 300 ||
         !validAmount(expense.amount, { allowNegative: true }) ||
         typeof expense.category !== "string" ||
         !expense.category.trim() || expense.category.trim().length > 100 ||
-        (expense.comments !== undefined && expense.comments !== null &&
-          (typeof expense.comments !== "string" || expense.comments.length > 500))) {
-      return respond(400, { error: "Each line item needs a description, non-zero amount, and category; comments must be 500 characters or fewer." });
+        !/^\d{1,8}(?:\.\d{1,2})?$/.test(quantityText) ||
+        !Number.isFinite(Number(quantityText)) || Number(quantityText) <= 0 ||
+        (!legacyPricing &&
+          (unitPriceEmpty ||
+            !validAmount(String(unitPriceValue), { allowNegative: true }) ||
+            !["0", "5", "13"].includes(taxRateText)))) {
+      return respond(400, {
+        error: "Each line item needs a description, non-zero total, valid price and quantity, a tax rate of 0%, 5%, or 13%, and comments of 500 characters or fewer.",
+      });
     }
     normalizedExpenses.push({
       description: expense.description.trim(),
@@ -380,6 +411,9 @@ async function saveReceiptReview(sql, body) {
       comments: typeof expense.comments === "string"
         ? expense.comments.trim() || null
         : null,
+      unitPrice: legacyPricing ? null : Number(unitPriceValue).toFixed(2),
+      quantity: Number(quantityText).toFixed(2),
+      taxRate: legacyPricing ? null : Number(taxRateText),
     });
   }
 
@@ -448,7 +482,10 @@ async function saveReceiptReview(sql, body) {
           description text,
           amount numeric,
           category text,
-          comments text
+          comments text,
+          "unitPrice" numeric,
+          quantity numeric,
+          "taxRate" numeric
         )
       ),
       inserted AS (
@@ -457,14 +494,20 @@ async function saveReceiptReview(sql, body) {
           "DESCRIPTION",
           "AMOUNT",
           "CATEGORY",
-          "COMMENTS"
+          "COMMENTS",
+          "UNIT PRICE",
+          "QUANTITY",
+          "TAX RATE"
         )
         SELECT
           updated.id,
           incoming.description,
           incoming.amount,
           incoming.category,
-          incoming.comments
+          incoming.comments,
+          incoming."unitPrice",
+          incoming.quantity,
+          incoming."taxRate"
         FROM updated
         CROSS JOIN incoming
         CROSS JOIN cleared

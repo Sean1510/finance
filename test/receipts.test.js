@@ -96,10 +96,17 @@ test("receipt listing requires an authenticated finance session", async () => {
   assert.equal(response.statusCode, 401);
 });
 
-test("receipt listing returns saved line item comments", async () => {
+test("receipt listing returns saved line item pricing and comments", async () => {
   queryResponseQueue = [
     [{ id: 4, MERCHANT: "Store" }],
-    [{ id: 9, "RECEIPT ID": 4, COMMENTS: "Work supplies" }],
+    [{
+      id: 9,
+      "RECEIPT ID": 4,
+      COMMENTS: "Work supplies",
+      "UNIT PRICE": "10.50",
+      QUANTITY: "2.00",
+      "TAX RATE": "13.00",
+    }],
   ];
   queries = [];
   const response = await handler({
@@ -110,9 +117,17 @@ test("receipt listing returns saved line item comments", async () => {
 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(JSON.parse(response.body).expenses, [
-    { id: 9, "RECEIPT ID": 4, COMMENTS: "Work supplies" },
+    {
+      id: 9,
+      "RECEIPT ID": 4,
+      COMMENTS: "Work supplies",
+      "UNIT PRICE": "10.50",
+      QUANTITY: "2.00",
+      "TAX RATE": "13.00",
+    },
   ]);
   assert.match(queries[1].text, /expense\."COMMENTS"/);
+  assert.match(queries[1].text, /expense\."UNIT PRICE"/);
   queryResponseQueue = null;
 });
 
@@ -402,10 +417,87 @@ test("receipt review saves normalized expense lines and a valid account match", 
       amount: "12.00",
       category: "Groceries",
       comments: "Bought for office",
+      unitPrice: null,
+      quantity: "1.00",
+      taxRate: null,
     },
-    { description: "Tax", amount: "-1.00", category: "Adjustments", comments: null },
+    {
+      description: "Tax",
+      amount: "-1.00",
+      category: "Adjustments",
+      comments: null,
+      unitPrice: null,
+      quantity: "1.00",
+      taxRate: null,
+    },
   ]);
   queryResponseQueue = null;
+});
+
+test("receipt review saves pricing while preserving the editable total", async () => {
+  queries = [];
+  queryResponseQueue = [
+    [{ "ACCOUNT ID": 12 }],
+    [{ receiptId: 4, expenseCount: 1 }],
+  ];
+  const response = await handler(authenticatedEvent({
+    action: "saveReceiptReview",
+    receiptId: 4,
+    merchant: "Store",
+    receiptDate: "2026-02-28",
+    total: "23.72",
+    expenses: [{
+      description: "Item",
+      unitPrice: "10.50",
+      quantity: "2.00",
+      taxRate: "13",
+      amount: "23.72",
+      category: "Groceries",
+    }],
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(queries[1].values[5]), [{
+    description: "Item",
+    amount: "23.72",
+    category: "Groceries",
+    comments: null,
+    unitPrice: "10.50",
+    quantity: "2.00",
+    taxRate: 13,
+  }]);
+  assert.match(queries[1].text, /"UNIT PRICE"/);
+  assert.match(queries[1].text, /"TAX RATE"/);
+  queryResponseQueue = null;
+});
+
+test("receipt review rejects incomplete pricing and invalid quantity before querying", async () => {
+  const base = {
+    action: "saveReceiptReview",
+    receiptId: 4,
+    merchant: "Store",
+    receiptDate: "2026-02-28",
+    total: "12.00",
+  };
+  for (const pricing of [
+    { unitPrice: "10.00", quantity: "1", taxRate: "8" },
+    { unitPrice: "10.00", quantity: "1.001", taxRate: "5" },
+    { unitPrice: "10.00", quantity: "1", taxRate: "" },
+  ]) {
+    queries = [];
+    const response = await handler(authenticatedEvent({
+      ...base,
+      expenses: [{
+        description: "Item",
+        amount: "12.00",
+        category: "Groceries",
+        ...pricing,
+      }],
+    }));
+    assert.equal(response.statusCode, 400);
+    assert.match(JSON.parse(response.body).error, /valid price and quantity/);
+    assert.equal(queries.length, 0);
+  }
 });
 
 test("private receipt file endpoint requires authentication and serves stored content", async () => {

@@ -782,9 +782,12 @@ const tableConfigs = {
       { key: "bank", label: "BANK", filterType: "select", filterLabel: "All banks", value: (row) => row.bank_name, render: (row) => bankCell(row.bank_name) },
       { key: "holder", label: "ACCOUNT HOLDER", filterType: "select", filterLabel: "All holders", value: (row) => row.account_holder },
       { key: "description", label: "ITEM", value: (row) => row.DESCRIPTION },
+      { key: "unitPrice", label: "UNIT PRICE", sortType: "number", value: (row) => row["UNIT PRICE"], render: (row) => amount(row["UNIT PRICE"]) },
+      { key: "quantity", label: "QTY", sortType: "number", value: (row) => row.QUANTITY },
+      { key: "taxRate", label: "TAX RATE", sortType: "number", value: (row) => row["TAX RATE"], render: (row) => row["TAX RATE"] === null || row["TAX RATE"] === undefined ? "—" : `${Number(row["TAX RATE"])}%` },
       { key: "category", label: "CATEGORY", filterType: "select", filterLabel: "All categories", value: (row) => row.CATEGORY },
       { key: "comments", label: "COMMENTS", value: (row) => row.COMMENTS || "" },
-      { key: "amount", label: "AMOUNT", sortType: "number", value: (row) => row.AMOUNT, render: (row) => amount(row.AMOUNT) },
+      { key: "amount", label: "TOTAL", sortType: "number", value: (row) => row.AMOUNT, render: (row) => amount(row.AMOUNT) },
     ],
   },
   receipts: {
@@ -1716,18 +1719,54 @@ function matchingTransactions(receipt) {
 function addReceiptExpenseLine(expense = {}) {
   const line = document.createElement("div");
   line.className = "receipt-expense-line";
+  const legacyPricing = expense.id !== undefined &&
+    (expense["UNIT PRICE"] === null || expense["UNIT PRICE"] === undefined) &&
+    (expense["TAX RATE"] === null || expense["TAX RATE"] === undefined);
+  line.dataset.legacyPricing = legacyPricing ? "true" : "false";
+  const taxRate = expense["TAX RATE"] === null || expense["TAX RATE"] === undefined
+    ? ""
+    : String(Number(expense["TAX RATE"]));
   line.innerHTML = `
-    <input data-expense-description type="text" maxlength="300" placeholder="Item or tax" aria-label="Expense item description" value="${escapeHtml(expense.DESCRIPTION || "")}" required>
-    <input data-expense-amount type="number" step="0.01" placeholder="Amount" aria-label="Expense item amount" value="${escapeHtml(expense.AMOUNT ?? "")}" required>
-    <input data-expense-category type="text" maxlength="100" list="expense-category-options" placeholder="Category" aria-label="Expense item category" value="${escapeHtml(expense.CATEGORY || "")}" required>
+    <div class="receipt-expense-fields">
+      <input class="receipt-expense-description" data-expense-description type="text" maxlength="300" placeholder="Item" aria-label="Expense item description" value="${escapeHtml(expense.DESCRIPTION || "")}" required>
+      <input data-expense-unit-price type="number" step="0.01" placeholder="Unit price" aria-label="Unit price before tax" value="${escapeHtml(expense["UNIT PRICE"] ?? "")}" ${legacyPricing ? "" : "required"}>
+      <input data-expense-quantity type="number" min="0.01" step="0.01" placeholder="Qty" aria-label="Quantity" value="${escapeHtml(expense.QUANTITY ?? "1.00")}" required>
+      <select data-expense-tax-rate aria-label="Tax rate" ${legacyPricing ? "" : "required"}>
+        <option value="" ${taxRate === "" ? "selected" : ""}>Tax rate</option>
+        <option value="0" ${taxRate === "0" ? "selected" : ""}>0%</option>
+        <option value="5" ${taxRate === "5" ? "selected" : ""}>5%</option>
+        <option value="13" ${taxRate === "13" ? "selected" : ""}>13%</option>
+      </select>
+      <input data-expense-total type="number" step="0.01" placeholder="Total" aria-label="Editable line total" value="${escapeHtml(expense.AMOUNT ?? "")}" required>
+      <input data-expense-category type="text" maxlength="100" list="expense-category-options" placeholder="Category" aria-label="Expense item category" value="${escapeHtml(expense.CATEGORY || "")}" required>
+    </div>
     <input class="receipt-expense-comments" data-expense-comments type="text" maxlength="500" placeholder="Optional comment" aria-label="Optional line item comment" value="${escapeHtml(expense.COMMENTS || "")}">
     <button type="button" class="line-remove-button" aria-label="Remove expense line">×</button>
   `;
   elements.receiptExpenseLines.append(line);
 }
 
+function updateCalculatedExpenseLineTotal(line) {
+  const unitPriceInput = line.querySelector("[data-expense-unit-price]");
+  const quantityInput = line.querySelector("[data-expense-quantity]");
+  const taxRateInput = line.querySelector("[data-expense-tax-rate]");
+  const unitPrice = unitPriceInput.value;
+  const quantity = quantityInput.value;
+  const taxRate = taxRateInput.value;
+  const requiresPricing = line.dataset.legacyPricing !== "true" ||
+    unitPrice !== "" || taxRate !== "";
+  unitPriceInput.required = requiresPricing;
+  taxRateInput.required = requiresPricing;
+  if (unitPrice === "" || quantity === "" || taxRate === "") return;
+  const total = Number(unitPrice) * Number(quantity) * (1 + Number(taxRate) / 100);
+  if (Number.isFinite(total)) {
+    line.querySelector("[data-expense-total]").value =
+      (Math.sign(total) * Math.round((Math.abs(total) + Number.EPSILON) * 100) / 100).toFixed(2);
+  }
+}
+
 function updateReceiptLineTotal() {
-  const total = [...elements.receiptExpenseLines.querySelectorAll("[data-expense-amount]")]
+  const total = [...elements.receiptExpenseLines.querySelectorAll("[data-expense-total]")]
     .reduce((sum, input) => sum + (Number(input.value) || 0), 0);
   const receiptTotal = Number(elements.receiptReviewForm.elements.namedItem("total").value);
   const note = document.querySelector("#receipt-line-total-note");
@@ -1738,7 +1777,7 @@ function updateReceiptLineTotal() {
   const difference = receiptTotal - total;
   note.textContent = Math.abs(difference) <= 0.01
     ? `Line items match the receipt total (${amount(total)}).`
-    : `Line items total ${amount(total)}, which differs from the receipt total by ${amount(difference)}. Add tax, tip, or discounts if needed.`;
+    : `Line totals add up to ${amount(total)}, which differs from the receipt total by ${amount(difference)}. Adjust a line total for rounding, tips, or discounts if needed.`;
 }
 
 function openReceiptReview(receipt) {
@@ -1793,9 +1832,13 @@ async function submitReceiptReview(event) {
   const expenses = [...elements.receiptExpenseLines.querySelectorAll(".receipt-expense-line")]
     .map((line) => ({
       description: line.querySelector("[data-expense-description]").value,
-      amount: line.querySelector("[data-expense-amount]").value,
+      unitPrice: line.querySelector("[data-expense-unit-price]").value,
+      quantity: line.querySelector("[data-expense-quantity]").value,
+      taxRate: line.querySelector("[data-expense-tax-rate]").value,
+      amount: line.querySelector("[data-expense-total]").value,
       category: line.querySelector("[data-expense-category]").value,
       comments: line.querySelector("[data-expense-comments]").value,
+      legacy: line.dataset.legacyPricing === "true",
     }));
   submitButton.disabled = true;
   submitButton.textContent = "Saving receipt review…";
@@ -2620,7 +2663,17 @@ elements.receiptExpenseLines.addEventListener("click", (event) => {
   removeButton.closest(".receipt-expense-line").remove();
   updateReceiptLineTotal();
 });
-elements.receiptExpenseLines.addEventListener("input", updateReceiptLineTotal);
+function handleReceiptExpenseInput(event) {
+  if (event.target.matches(
+    "[data-expense-unit-price], [data-expense-quantity], [data-expense-tax-rate]",
+  )) {
+    updateCalculatedExpenseLineTotal(event.target.closest(".receipt-expense-line"));
+  }
+  updateReceiptLineTotal();
+}
+
+elements.receiptExpenseLines.addEventListener("input", handleReceiptExpenseInput);
+elements.receiptExpenseLines.addEventListener("change", handleReceiptExpenseInput);
 elements.receiptReviewForm.elements.namedItem("total").addEventListener("input", updateReceiptLineTotal);
 document.querySelector("#close-receipt-review").addEventListener("click", () =>
   elements.receiptReviewDialog.close());

@@ -219,7 +219,7 @@
               <div class="table-frame">
                 <table class="filterable-table expense-item-table">
                   <thead id="expense-items-head"></thead>
-                  <tbody id="expense-items-body"><tr><td colspan="8" class="loading-cell">Loading expenses…</td></tr></tbody>
+                  <tbody id="expense-items-body"><tr><td colspan="11" class="loading-cell">Loading expenses…</td></tr></tbody>
                 </table>
               </div>
             </section>
@@ -575,7 +575,7 @@
         </div>
       </form>
     </dialog>
-    <dialog id="receipt-review-dialog" class="renew-dialog wide-dialog" aria-labelledby="receipt-review-title">
+    <dialog id="receipt-review-dialog" class="renew-dialog wide-dialog receipt-review-dialog" aria-labelledby="receipt-review-title">
       <form id="receipt-review-form">
         <div class="dialog-heading">
           <div class="dialog-icon" aria-hidden="true">✓</div>
@@ -602,7 +602,7 @@
               <h3>Expense line items</h3>
               <button type="button" class="button-secondary" id="add-expense-line">+ Add line</button>
             </div>
-            <p class="mapping-help">Include tax, tip, or discounts as line items if needed so categories reflect the receipt total.</p>
+            <p class="mapping-help">Enter unit prices before tax, quantities, and tax rates. Totals calculate automatically and remain editable. Older lines without pricing details keep their saved total until you add pricing.</p>
             <div id="receipt-expense-lines" class="receipt-expense-lines"></div>
             <p id="receipt-line-total-note" class="mapping-help"></p>
           </div>
